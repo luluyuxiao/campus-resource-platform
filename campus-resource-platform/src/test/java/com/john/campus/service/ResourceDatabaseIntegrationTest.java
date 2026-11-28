@@ -263,11 +263,11 @@ class ResourceDatabaseIntegrationTest {
         LocalDateTime approvedAt = LocalDateTime.of(2026, 1, 6, 9, 0);
         LocalDateTime offlineAt = LocalDateTime.of(2026, 1, 7, 9, 0);
 
-        int approveRows = resourceMapper.approvePendingReview(100L, approvedAt);
-        int rejectRows = resourceMapper.rejectPendingReview(101L, "内容不完整");
-        int offlineRows = resourceMapper.offlineApprovedResource(102L, "版权风险", offlineAt);
-        int invalidApproveRows = resourceMapper.approvePendingReview(103L, approvedAt);
-        int invalidOfflineRows = resourceMapper.offlineApprovedResource(101L, "重复下架", offlineAt);
+        int approveRows = resourceMapper.approvePendingReview(100L, approvedAt, 0L);
+        int rejectRows = resourceMapper.rejectPendingReview(101L, "内容不完整", 0L);
+        int offlineRows = resourceMapper.offlineApprovedResource(102L, "版权风险", offlineAt, 0L);
+        int invalidApproveRows = resourceMapper.approvePendingReview(103L, approvedAt, 0L);
+        int invalidOfflineRows = resourceMapper.offlineApprovedResource(101L, "重复下架", offlineAt, 1L);
 
         Resource approved = resourceMapper.selectById(100L);
         Resource rejected = resourceMapper.selectById(101L);

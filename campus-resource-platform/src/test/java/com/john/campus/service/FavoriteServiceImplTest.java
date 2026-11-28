@@ -23,8 +23,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -40,8 +38,6 @@ class FavoriteServiceImplTest {
     @Mock
     private ResourceMapper resourceMapper;
     @Mock
-    private ObjectProvider<StringRedisTemplate> stringRedisTemplateProvider;
-    @Mock
     private TransactionTemplate transactionTemplate;
     @Mock
     private RankingService rankingService;
@@ -51,9 +47,8 @@ class FavoriteServiceImplTest {
     @BeforeEach
     void setUp() {
         favoriteService = new FavoriteServiceImpl(
-                favoriteMapper, resourceMapper, stringRedisTemplateProvider, transactionTemplate, rankingService);
+                favoriteMapper, resourceMapper, transactionTemplate, rankingService);
         UserContextHolder.set(new LoginUser(10001L, 1, "favorite-heat-test-jti"));
-        lenient().when(stringRedisTemplateProvider.getIfAvailable()).thenReturn(null);
         lenient().when(resourceMapper.selectById(100L)).thenReturn(approvedResource());
         lenient().when(transactionTemplate.execute(any())).thenAnswer(invocation -> {
             @SuppressWarnings("unchecked")

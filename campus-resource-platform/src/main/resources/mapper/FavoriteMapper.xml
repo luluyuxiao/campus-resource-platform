@@ -49,12 +49,11 @@
           AND status = #{expectedStatus}
     </update>
 
-    <!-- 缓存重建只读取当前有效收藏，避免已取消记录重新进入 Redis Set。 -->
-    <select id="selectActiveResourceIdsByUser" resultType="long">
-        SELECT resource_id
+    <select id="selectByUserAndResourceForUpdate" resultMap="FavoriteResultMap">
+        SELECT <include refid="BaseColumnList"/>
         FROM `favorite`
-        WHERE user_id = #{userId}
-          AND status = 1
+        WHERE user_id = #{userId} AND resource_id = #{resourceId}
+        FOR UPDATE
     </select>
 
     <!-- 我的收藏列表固定筛选已收藏状态，并按首次收藏时间倒序展示。 -->

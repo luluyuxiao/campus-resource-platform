@@ -17,6 +17,7 @@
         <result column="file_id" property="fileId"/>
         <result column="uploader_id" property="uploaderId"/>
         <result column="status" property="status"/>
+        <result column="revision" property="revision"/>
         <result column="reject_reason" property="rejectReason"/>
         <result column="offline_reason" property="offlineReason"/>
         <result column="view_count" property="viewCount"/>
@@ -41,6 +42,7 @@
         file_id,
         uploader_id,
         status,
+        revision,
         reject_reason,
         offline_reason,
         view_count,
@@ -343,39 +345,69 @@
         </if>
     </select>
 
-    <!-- 审核通过必须带旧状态条件，更新行数为 0 时由 Service 判断为非法状态流转。 -->
+    <select id="selectVisibilityById" resultMap="ResourceResultMap">
+        SELECT id, status, revision FROM `resource` WHERE id = #{id}
+    </select>
+
+    <select id="selectByIdForUpdate" resultMap="ResourceResultMap">
+        SELECT <include refid="BaseColumnList"/> FROM `resource` WHERE id = #{id} FOR UPDATE
+    </select>
+
+    <update id="replaceOwnedResource">
+        UPDATE `resource`
+        SET title = #{resource.title}, description = #{resource.description}, category_id = #{resource.categoryId},
+            course_name = #{resource.courseName}, resource_type = #{resource.resourceType}, tags = #{resource.tags},
+            file_id = #{resource.fileId}, status = 0, revision = revision + 1,
+            reject_reason = NULL, offline_reason = NULL, approved_at = NULL, offline_at = NULL
+        WHERE id = #{resource.id} AND uploader_id = #{resource.uploaderId}
+          AND status IN (0, 1, 2) AND revision = #{revision}
+    </update>
+
+    <update id="deleteOwnedResource">
+        UPDATE `resource`
+        SET status = 4, revision = revision + 1
+        WHERE id = #{id} AND uploader_id = #{uploaderId} AND status IN (0, 1, 2, 3) AND revision = #{revision}
+    </update>
+
+    <!-- 审核动作绑定管理员看到的版本，防止待审核状态反复出现时审批新版。 -->
     <!-- 返回值为更新行数，Service 层可据此判断是否成功更新了待审核资料状态。 -->
     <update id="approvePendingReview">
         UPDATE `resource`
         SET status = 1,
+            revision = revision + 1,
             approved_at = #{approvedAt},
             reject_reason = NULL,
             offline_reason = NULL,
             offline_at = NULL
         WHERE id = #{resourceId}
           AND status = 0
+          AND revision = #{revision}
     </update>
 
     <!-- 审核拒绝只允许处理待审核资料，同时记录最近一次拒绝原因供上传者查看。 -->
     <update id="rejectPendingReview">
         UPDATE `resource`
         SET status = 2,
+            revision = revision + 1,
             reject_reason = #{rejectReason},
             approved_at = NULL,
             offline_reason = NULL,
             offline_at = NULL
         WHERE id = #{resourceId}
           AND status = 0
+          AND revision = #{revision}
     </update>
 
     <!-- 下架只允许处理已通过资料，防止待审核或已拒绝资料被越级下架。 -->
     <update id="offlineApprovedResource">
         UPDATE `resource`
         SET status = 3,
+            revision = revision + 1,
             offline_reason = #{offlineReason},
             offline_at = #{offlineAt}
         WHERE id = #{resourceId}
           AND status = 1
+          AND revision = #{revision}
     </update>
 
     <!-- 收藏数直接在数据库中原子增减；负增量额外限制当前值大于 0，避免并发取消导致负数。 -->
@@ -384,6 +416,9 @@
         UPDATE `resource`
         SET favorite_count = favorite_count + #{delta}
         WHERE id = #{resourceId}
+        <if test="delta &gt; 0">
+          AND status = 1
+        </if>
         <if test="delta &lt; 0">
           AND favorite_count &gt; 0
         </if>

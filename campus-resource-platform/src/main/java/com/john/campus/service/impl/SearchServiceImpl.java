@@ -312,7 +312,8 @@ public class SearchServiceImpl implements SearchService {
                 resource.getDownloadCount(),
                 resource.getFavoriteCount(),
                 resource.getHotScore(),
-                resource.getCreatedAt());
+                resource.getCreatedAt(),
+                resource.getRevision());
     }
 
     /**

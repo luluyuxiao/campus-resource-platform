@@ -1,0 +1,22 @@
+# 资料生命周期第一阶段验收
+
+验收日为 2026-11-28，基线提交为 `3b6b699`。服务联调使用独立目录和回环监听的 MySQL 8.0.44、Redis 8.4.0、Spring Boot 与 Nginx 1.31.0 配置副本。Java 21 按项目配置编译到 Java 17，前端使用 Node 26。数据为临时注册用户和自制 PDF，未使用日常数据库或文件。
+
+## 执行结果
+
+| 检查 | 命令或操作 | 实际结果 |
+| --- | --- | --- |
+| 后端 | 在内层工程运行 `mvn -B clean verify`，为 MySQL 集成测试指定单独 `MYSQL_TEST_URL` | 268 通过，0 失败、0 错误、0 跳过，Spring Boot JAR 打包成功。 |
+| 前端 | 从 `frontend` 运行 `NODE_OPTIONS=--no-experimental-webstorage npm run test:unit` 和 `npm run build` | 33 个文件的 103 项通过，TypeScript 与 Vite 生产构建通过。现有应用入口仍触发 Vite 分块体积提示。 |
+| MySQL 并发 | `AuditServiceDatabaseIntegrationTest` | 编辑和审核争抢同一版本时只提交一方。8 线程恢复同一收藏均成功，数据库只增加一次计数，另一条历史收藏仍可查到。 |
+| 数据库升降级 | 基线初始化脚本加一条历史拒绝资料，再执行 `20261128_resource_revision.sql`，单独验证版本列导出与恢复 | 业务标题和状态保留，版本回填为 0。模拟 DDL 回滚和重新加列后，导出的示例版本 4 可恢复。新库初始化用于独立 HTTP 联调。 |
+| 真实 HTTP 与 Redis | 注册三类测试账号，上传 PDF，执行审核、文件访问、版本提升、收藏、票据和删除请求 | 非所有者读改拒绝，替换为未经授权的文件拒绝，普通用户读待审 PDF 拒绝。待审期间公开详情、搜索及历史展示均不暴露新版。重审通过后，旧下载票据仍失效，新票据可下载原件。逻辑删除重试成功，审核流水保留。 |
+| Chrome 与 Nginx | Playwright CLI 驱动本机 Chrome，连接项目静态服务配置的回环副本 | 渲染两页 PDF，中文页面加载 `UniGB-UCS2-H.bcmap`，下载原件与上传 SHA-256 一致。通过页面拒绝后，上传者修改并重提再删除。PDF Worker 响应为 `application/javascript`，许可证路径返回 200。 |
+
+使用 `MYSQL_TEST_URL` 指向自己新建的测试库。MySQL 测试会重建该库的表。Node 26 执行 Vitest 时使用上述参数，由 Happy DOM 提供测试用 `localStorage`。测试复跑可参考 `AuditServiceDatabaseIntegrationTest`、`ResourceServiceImplCacheTest`、`ReviewManagementView.test.ts`、`UploadView.test.ts` 与 `MyUploadsView.test.ts`。
+
+## 独立审查与范围
+
+独立架构审查覆盖基线、第一阶段实现和修订。审查促使预览改为 Canvas、会话监听改为原始标识、限制旧版下架兼容范围、编辑路由按资料挂载，以及将生产 PDF Worker 输出为已映射 JavaScript MIME 的扩展名。后端事务与 ACL 使用隔离数据验证，Nginx 采用本机配置副本。验证 PDF 覆盖两页文字与中文 CMap，其他文件格式提供下载。
+
+上线步骤和回滚条件见数据库变更文档。第二至第四阶段保留在路线图中，本次只采集功能和一致性证据。 [数据库变更](../database/database-change-log.md) · [阶段路线](../project-improvement/05-platform-evolution-roadmap.md)

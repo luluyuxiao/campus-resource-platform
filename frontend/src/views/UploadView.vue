@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { getCategories } from '../api/categories'
 import { checkFileDuplicate, uploadFile } from '../api/files'
-import { createResource } from '../api/resources'
+import { createResource, getMyResourceForEdit, updateMyResource } from '../api/resources'
 import type { CategoryItem } from '../types/category'
-import type { CreateResourceResult } from '../types/resource'
+import type { CreateResourceResult, MyResourceEdit } from '../types/resource'
 import { getResourceStatusLabel, getResourceTypeLabel } from '../types/enums'
 import { calculateFileMd5 } from '../utils/file-md5'
-import { ApiBusinessError } from '../utils/request'
+
+const props = defineProps<{ editResourceId?: number }>()
 
 const selectedFile = ref<File | null>(null)
 const fileId = ref<number | null>(null)
@@ -21,9 +22,19 @@ const metadata = ref({ title: '', description: '', categoryId: undefined as numb
 const submitting = ref(false)
 const submitError = ref('')
 const createResult = ref<CreateResourceResult | null>(null)
+const editResult = ref<MyResourceEdit | null>(null)
+const editRevision = ref<number | null>(null)
+const originalFileId = ref<number | null>(null)
+const formError = ref('')
+const formLoading = ref(false)
+const isEditing = computed(() => props.editResourceId !== undefined)
 
 /** 资料创建前的必填项由前端快速提示，后端仍负责最终参数和业务校验。 */
 const canSubmitResource = computed(() => fileId.value !== null
+  && !processing.value
+  && !formLoading.value
+  && !submitting.value
+  && (!isEditing.value || editRevision.value !== null)
   && metadata.value.title.trim() !== ''
   && metadata.value.categoryId !== undefined
   && metadata.value.courseName.trim() !== ''
@@ -75,9 +86,53 @@ function handleFileChange(event: Event) {
   }
 }
 
-async function loadCategories() {
-  categories.value = await getCategories({ parentId: 0 })
+function keepOriginalFile() {
+  selectedFile.value = null
+  fileId.value = originalFileId.value
+  errorMessage.value = ''
+  resultMessage.value = ''
 }
+
+async function loadCategories() {
+  try {
+    categories.value = await getCategories({ parentId: 0 })
+  } catch (error) {
+    formError.value = error instanceof Error ? error.message : '分类加载失败'
+  }
+}
+
+watch(() => props.editResourceId, async (resourceId, _, onCleanup) => {
+  let active = true
+  onCleanup(() => { active = false })
+  editRevision.value = null
+  editResult.value = null
+  originalFileId.value = null
+  keepOriginalFile()
+  formError.value = ''
+  submitError.value = ''
+  createResult.value = null
+  formLoading.value = false
+  metadata.value = { title: '', description: '', categoryId: undefined, courseName: '', resourceType: undefined, tags: '' }
+  if (resourceId === undefined) return
+  if (!Number.isSafeInteger(resourceId) || resourceId <= 0) {
+    formError.value = '资料 ID 不合法'
+    return
+  }
+  formLoading.value = true
+  try {
+    const item = await getMyResourceForEdit(resourceId)
+    if (!active) return
+    editRevision.value = item.revision
+    originalFileId.value = item.fileId
+    fileId.value = item.fileId
+    metadata.value = { title: item.title, description: item.description ?? '', categoryId: item.categoryId,
+      courseName: item.courseName, resourceType: item.resourceType, tags: item.tags.join(', ') }
+  } catch (error) {
+    if (active) formError.value = error instanceof Error ? error.message : '资料加载失败'
+  } finally {
+    if (active) formLoading.value = false
+  }
+}, { immediate: true })
 
 /** 将逗号输入转换为请求数组；后端还会继续执行去空白、去重和保序。 */
 function normalizeTags(tags: string): string[] | undefined {
@@ -97,7 +152,7 @@ async function submitResource() {
   submitError.value = ''
 
   try {
-    createResult.value = await createResource({
+    const data = {
       fileId: fileId.value,
       title: metadata.value.title.trim(),
       description: metadata.value.description.trim() || undefined,
@@ -105,9 +160,18 @@ async function submitResource() {
       courseName: metadata.value.courseName.trim(),
       resourceType: metadata.value.resourceType,
       tags: normalizeTags(metadata.value.tags),
-    })
+    }
+    const resourceId = props.editResourceId
+    if (resourceId !== undefined && editRevision.value !== null) {
+      const saved = await updateMyResource(resourceId, { ...data, revision: editRevision.value })
+      editRevision.value = saved.revision
+      originalFileId.value = saved.fileId
+      editResult.value = saved
+    } else {
+      createResult.value = await createResource(data)
+    }
   } catch (error) {
-    submitError.value = error instanceof ApiBusinessError || error instanceof Error ? error.message : '创建资料失败'
+    submitError.value = error instanceof Error ? error.message : '提交资料失败'
   } finally {
     submitting.value = false
   }
@@ -120,10 +184,12 @@ onMounted(() => {
 
 <template>
   <section class="upload-view">
-    <el-card shadow="never">
-      <template #header>上传文件</template>
-      <p class="description">先计算 MD5 并预检秒传；本页当前步骤只生成可复用的文件 ID。</p>
-      <input data-test="file-input" type="file" :disabled="processing" @change="handleFileChange" />
+    <el-card v-loading="formLoading" shadow="never">
+      <template #header>{{ isEditing ? '编辑资料' : '上传文件' }}</template>
+      <el-alert v-if="formError" type="error" :title="formError" :closable="false" show-icon />
+      <p v-if="isEditing" class="description">可保留或替换当前文件。提交后资料重新进入审核，审核期间暂不公开。</p>
+      <input data-test="file-input" type="file" :disabled="processing || submitting || (isEditing && editRevision === null)" @change="handleFileChange" />
+      <el-button v-if="isEditing && selectedFile" text :disabled="processing || submitting" @click="keepOriginalFile">保留原文件</el-button>
 
       <div v-if="selectedFile" class="upload-view__progress">
         <p>已选择：{{ selectedFile.name }}</p>
@@ -148,13 +214,16 @@ onMounted(() => {
           <el-col :span="12"><el-form-item label="标签"><el-input v-model="metadata.tags" data-test="metadata-tags" placeholder="逗号分隔" /></el-form-item></el-col>
         </el-row>
         <el-alert v-if="submitError" class="upload-view__alert" type="error" :title="submitError" :closable="false" show-icon />
-        <el-button data-test="metadata-submit" type="primary" :loading="submitting" :disabled="!canSubmitResource" native-type="submit">提交资料</el-button>
+        <el-button data-test="metadata-submit" type="primary" :loading="submitting" :disabled="!canSubmitResource" native-type="submit">{{ isEditing ? '提交审核' : '提交资料' }}</el-button>
       </el-form>
 
       <el-result v-if="createResult" icon="success" title="资料已创建，等待管理员审核" :sub-title="`资料 ID：${createResult.resourceId}；状态：${getResourceStatusLabel(createResult.status)}`">
         <template #extra>
           <el-link data-test="my-uploads-link" href="/me/uploads" type="primary">查看我的上传</el-link>
         </template>
+      </el-result>
+      <el-result v-if="editResult" icon="success" title="资料已更新，等待管理员审核">
+        <template #extra><el-link href="/me/uploads" type="primary">返回我的上传</el-link></template>
       </el-result>
     </el-card>
   </section>

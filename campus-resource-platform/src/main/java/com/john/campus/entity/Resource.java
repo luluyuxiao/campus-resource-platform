@@ -94,6 +94,7 @@ public class Resource extends BaseEntity {
      * 审核状态，控制资料是否可公开查看、搜索、下载和收藏。
      */
     private Integer status;
+    private long revision;
     /**
      * 最近一次审核拒绝原因，仅在拒绝状态或历史展示中使用。
      */

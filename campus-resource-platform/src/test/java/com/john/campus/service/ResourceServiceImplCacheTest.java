@@ -55,6 +55,9 @@ class ResourceServiceImplCacheTest {
     @Mock
     private ObjectProvider<ResourceDetailCacheService> cacheServiceProvider;
 
+    @Mock
+    private ObjectProvider<RankingService> rankingServiceProvider;
+
     private ResourceService resourceService;
 
     @BeforeEach
@@ -65,7 +68,7 @@ class ResourceServiceImplCacheTest {
                 fileInfoMapper,
                 categoryMapper,
                 userFileAuthorizationMapper,
-                cacheServiceProvider);
+                cacheServiceProvider, rankingServiceProvider);
     }
 
     @AfterEach
@@ -105,12 +108,14 @@ class ResourceServiceImplCacheTest {
     }
 
     @Test
-    void getPublicDetailShouldReturnCacheHitWithoutQueryingDatabase() {
+    void getPublicDetailShouldReturnCacheHitAfterCheckingDatabaseVisibility() {
         ResourceDetailVO cached = buildDetail();
+        when(resourceMapper.selectVisibilityById(100L)).thenReturn(buildApprovedResource());
         when(cacheService.getOrLoad(eq(100L), any())).thenReturn(cached);
 
         assertThat(resourceService.getPublicDetail(100L)).isSameAs(cached);
-        verifyNoInteractions(resourceMapper, categoryMapper);
+        verify(resourceMapper).selectVisibilityById(100L);
+        verifyNoInteractions(categoryMapper);
         verify(cacheService).getOrLoad(eq(100L), any());
     }
 
@@ -121,6 +126,7 @@ class ResourceServiceImplCacheTest {
         category.setId(10L);
         category.setCategoryName("计算机基础");
         when(cacheService.getOrLoad(eq(100L), any())).thenAnswer(invocation -> load(invocation.getArgument(1)));
+        when(resourceMapper.selectVisibilityById(100L)).thenReturn(resource);
         when(resourceMapper.selectById(100L)).thenReturn(resource);
         when(categoryMapper.selectEnabledById(10L)).thenReturn(category);
 
@@ -135,8 +141,7 @@ class ResourceServiceImplCacheTest {
 
     @Test
     void getPublicDetailShouldKeepNotFoundErrorAndNotCache() {
-        when(cacheService.getOrLoad(eq(404L), any())).thenAnswer(invocation -> load(invocation.getArgument(1)));
-        when(resourceMapper.selectById(404L)).thenReturn(null);
+        when(resourceMapper.selectVisibilityById(404L)).thenReturn(null);
 
         assertThatThrownBy(() -> resourceService.getPublicDetail(404L))
                 .isInstanceOf(BusinessException.class)
@@ -149,14 +154,29 @@ class ResourceServiceImplCacheTest {
     void getPublicDetailShouldKeepInvisibleErrorAndNotCache() {
         Resource pending = buildApprovedResource();
         pending.setStatus(Resource.STATUS_PENDING_REVIEW);
-        when(cacheService.getOrLoad(eq(100L), any())).thenAnswer(invocation -> load(invocation.getArgument(1)));
-        when(resourceMapper.selectById(100L)).thenReturn(pending);
+        when(resourceMapper.selectVisibilityById(100L)).thenReturn(pending);
 
         assertThatThrownBy(() -> resourceService.getPublicDetail(100L))
                 .isInstanceOf(BusinessException.class)
                 .extracting("code")
                 .isEqualTo(ErrorCode.RESOURCE_STATUS_INVALID.getCode());
         verifyNoInteractions(categoryMapper);
+    }
+
+    @Test
+    void getPublicDetailShouldRefreshStaleSnapshotAfterReapproval() {
+        Resource current = buildApprovedResource();
+        current.setRevision(3L);
+        current.setTitle("管理员已通过新版");
+        when(resourceMapper.selectVisibilityById(100L)).thenReturn(current);
+        when(resourceMapper.selectById(100L)).thenReturn(current);
+        when(cacheService.getOrLoad(eq(100L), any())).thenReturn(buildDetail());
+
+        ResourceDetailVO result = resourceService.getPublicDetail(100L);
+
+        assertThat(result.title()).isEqualTo("管理员已通过新版");
+        assertThat(result.revision()).isEqualTo(3L);
+        verify(cacheService).cachePublicDetail(result);
     }
 
     private Resource buildApprovedResource() {
@@ -180,7 +200,7 @@ class ResourceServiceImplCacheTest {
         return new ResourceDetailVO(
                 100L, "Java 并发笔记", "线程池与锁", 10L, "计算机基础", "Java 程序设计",
                 Resource.TYPE_NOTE, List.of("Java", "并发"), Resource.STATUS_APPROVED, 20L, 5L,
-                new BigDecimal("88.50"), LocalDateTime.of(2026, 8, 7, 10, 0), null);
+                new BigDecimal("88.50"), LocalDateTime.of(2026, 8, 7, 10, 0), null, 0L);
     }
 
     private ResourceDetailVO load(Supplier<ResourceDetailVO> loader) {

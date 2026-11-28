@@ -348,6 +348,18 @@
 
 ## 4. 资料模块
 
+### 所有者编辑和删除
+
+以下接口使用当前登录用户作为所有者。资料不存在或属于其他用户时返回 `40401`。
+
+| 方法 | 路径 | 请求与结果 |
+| --- | --- | --- |
+| GET | `/api/v1/users/me/resources/{resourceId}` | 返回私有编辑表单，含 `resourceId`、`revision`、`status`、`fileId`、`title`、`description`、`categoryId`、`courseName`、`resourceType` 和 `tags`。响应禁止缓存。 |
+| PUT | `/api/v1/users/me/resources/{resourceId}` | 复用创建资料的 JSON 字段并必传 `revision`。保留原文件时传原 `fileId`，替换时传当前用户有权引用的文件。成功返回新版表单，状态为待审核。 |
+| DELETE | `/api/v1/users/me/resources/{resourceId}?revision={revision}` | 逻辑删除，成功返回 `data=null`。原所有者重试已删除项仍成功。 |
+
+待审核、已通过和已拒绝可编辑，下架资料可删除。公开资料提交编辑后立即退出当前公共查询，再通过审核才恢复公开。版本过时或状态不允许返回 `40901`。相同文件已有另一条活动资料时返回 `40002`。“我的上传”列表返回用于删除的 `revision`，公开详情和搜索结果也包含当前公开版本。收藏与下载历史在资料暂不可见时省略标题等资料展示字段。
+
 本节已按当前 `ResourceController`、`ResourceServiceImpl`、DTO/VO 和测试结果同步。资料模块首版只实现资料创建、公开详情、我的上传列表，不包含审核、搜索、下载、收藏和排行榜能力。
 
 ### 4.1 获取公开资料详情
@@ -711,6 +723,8 @@ file=@数据结构复习.pdf
 | `50001` | 文件保存失败或数据库保存失败 |
 
 ## 6. 审核模块
+
+待审核列表返回 `revision`。审核通过与拒绝在请求 JSON 中携带该值，待审核文件请求通过查询参数传递。前端应以同一列表项的版本查看附件并作出决定。旧客户端省略版本时，以上三个操作仅兼容版本 0。管理员下架携带公开搜索项的版本，旧调用仅兼容版本 0 或首次发布的版本 1。发现页面过时后返回 `40901`，客户端可刷新后重试。
 
 本节已按当前 `AuditController`、`AuditServiceImpl`、DTO/VO 和测试结果同步。审核模块首版实现管理员待审核列表、审核通过、审核拒绝、下架资料和审核记录查询；状态流转和审核记录写入由 Service 层事务保证。
 
@@ -1717,6 +1731,8 @@ Redis 未装配或读取异常时，日/周/月返回空列表，不用历史总
 ## 补充：管理员读取待审核文件
 
 ### GET `/api/v1/admin/resources/{resourceId}/review-file`
+
+示例路径为 `/api/v1/admin/resources/100/review-file?revision=2`。前端通过认证请求读取该版本文件，PDF 用 Canvas 预览，图片和纯文本在对话框展示，其余格式可下载原件。
 
 - 权限：仅管理员。
 - 资料状态：仅 `PENDING_REVIEW`。

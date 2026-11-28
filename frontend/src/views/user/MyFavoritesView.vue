@@ -94,7 +94,10 @@ onMounted(() => {
 
       <el-table v-loading="loading" :data="result.records" empty-text="暂无收藏资料">
         <el-table-column label="资料标题" min-width="220">
-          <template #default="scope"><RouterLink :to="{ name: 'resource-detail', params: { resourceId: scope.row.resourceId } }">{{ scope.row.title }}</RouterLink></template>
+          <template #default="scope">
+            <RouterLink v-if="scope.row.title" :to="{ name: 'resource-detail', params: { resourceId: scope.row.resourceId } }">{{ scope.row.title }}</RouterLink>
+            <span v-else>资料暂不可用</span>
+          </template>
         </el-table-column>
         <el-table-column prop="courseName" label="课程" min-width="130" />
         <el-table-column label="下载" width="90">

@@ -19,6 +19,7 @@ export interface SearchResourceQuery {
 /** 搜索结果 records 内由后端文档明确给出的字段。 */
 export interface SearchResourceItem {
   resourceId: number
+  revision?: number
   title: string
   description: string | null
   courseName: string

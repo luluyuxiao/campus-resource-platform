@@ -3,6 +3,8 @@
 > 本文档基于 `docs/modules/` 目录下九份模块开发流程文档中的流程图整合而成，反映当前已落地的系统全貌。
 > 生成日期：2026-08-08
 
+2026-11-28 资料状态流转使用 MySQL `resource.revision`。编辑页、审核队列与待审文件请求共用相应版本，写操作以身份、状态和版本作为条件。公开详情查通过状态和版本后才读取共享缓存，公开搜索及榜单按数据库状态过滤，下载票据由 Redis 原子校验当前资料版本。收藏状态由唯一索引点查。 [阶段验收](../test/2026-11-28-resource-lifecycle-report.md)
+
 ---
 
 ## 1. 系统概述
@@ -128,7 +130,6 @@ flowchart LR
         R4["搜索热词 ZSet<br/>crp:rank:search:keyword:*"]
         R5["下载限流 ZSet<br/>crp:rate:download:*"]
         R6["下载增量 Hash<br/>crp:stats:resource:download:delta"]
-        R7["收藏 Set<br/>crp:user:favorites:*"]
         R8["热门资料 ZSet<br/>crp:rank:resource:hot:*"]
     end
 
@@ -142,7 +143,7 @@ flowchart LR
 
     W7 --> R5
     W7 --> R6
-    W7 --> R7
+    W7 --> R8
     R6 -->|"定时同步"| W7
     R8 --> RD5
     R4 --> RD6
@@ -235,7 +236,7 @@ flowchart TD
     subgraph L5["🗄️ 数据源"]
         direction LR
         DS1[("🐬 MySQL<br/>━━━━━━━━━━<br/>user · category · file_info<br/>resource · audit_record<br/>download_record · favorite<br/>download_delta_sync_item")]
-        DS2[("⚡ Redis<br/>━━━━━━━━━━<br/>String: JWT黑名单 · MD5缓存 · 详情缓存 · 去重<br/>ZSet:  搜索热词 · 下载限流 · 热门资料榜 · all重建<br/>Hash:  下载增量 · syncing批次<br/>Set:   用户收藏集合")]
+        DS2[("⚡ Redis<br/>━━━━━━━━━━<br/>String: JWT黑名单 · MD5缓存 · 详情缓存 · 去重<br/>ZSet:  搜索热词 · 下载限流 · 热门资料榜 · all重建<br/>Hash:  下载增量 · syncing批次")]
         DS3[("📁 本地文件系统<br/>━━━━━━━━━━<br/>data/uploads/<br/>UUID.ext 命名<br/>storage_type = 1")]
     end
 
@@ -250,7 +251,6 @@ flowchart TD
     IN_SYNC -.->|"下载增量批次隔离"| DS2
     S_SCH -.->|"热门搜索词 ZINCRBY"| DS2
     S_RANK -.->|"热门资料 ZSet 查询/更新"| DS2
-    S_FAV -.->|"收藏 Set SADD/SREM"| DS2
     IN_FS -.->|"物理文件读写"| DS3
 ```
 
@@ -322,6 +322,13 @@ stateDiagram-v2
     PENDING_REVIEW --> APPROVED: 管理员审核通过
     PENDING_REVIEW --> REJECTED: 管理员审核拒绝
     APPROVED --> OFFLINE: 管理员下架
+    PENDING_REVIEW --> PENDING_REVIEW: 所有者更新待审内容
+    APPROVED --> PENDING_REVIEW: 所有者编辑并提交
+    REJECTED --> PENDING_REVIEW: 所有者修改并重提
+    PENDING_REVIEW --> DELETED: 所有者删除
+    REJECTED --> DELETED: 所有者删除
+    APPROVED --> DELETED: 所有者删除
+    OFFLINE --> DELETED: 所有者删除
 
     note right of PENDING_REVIEW: 不可搜索/下载/收藏
     note right of APPROVED: 可搜索/下载/收藏/上榜
@@ -359,7 +366,6 @@ stateDiagram-v2
 | `crp:stats:resource:download:delta` | Hash | 下载 | 下载量增量 | 不设TTL |
 | `crp:stats:resource:download:syncing:{batchId}` | Hash | 排行 | 下载增量同步批次详情 | 按批次清理 |
 | `crp:stats:resource:download:syncing:current` | String | 排行 | 当前同步批次ID | 不设TTL |
-| `crp:user:favorites:{userId}` | Set | 收藏 | 用户收藏集合缓存 | 30min |
 | `crp:rank:resource:hot:daily:{yyyy-MM-dd}` | ZSet | 排行 | 上海自然日热门资料榜 | 日结束+2天 |
 | `crp:rank:resource:hot:weekly:{mondayDate}` | ZSet | 排行 | 上海自然周热门资料榜，周一日期命名 | 周结束+14天 |
 | `crp:rank:resource:hot:monthly:{yyyy-MM}` | ZSet | 排行 | 上海自然月热门资料榜 | 月结束+60天 |
@@ -427,7 +433,7 @@ stateDiagram-v2
 | 热门搜索词 Redis 不可用 | 返回空列表 |
 | 详情缓存 Redis 不可用 | 直接查 MySQL 返回 |
 | 下载限流 Redis 不可用 | 失败关闭（拒绝下载） |
-| 收藏 Set Redis 不可用 | 降级查 MySQL |
+| 收藏状态 | MySQL 唯一索引点查 |
 | 热词统计 Redis 不可用 | 记录日志，搜索正常返回 |
 | 热度联动 Redis 不可用 | 记录日志，主业务不回滚 |
 

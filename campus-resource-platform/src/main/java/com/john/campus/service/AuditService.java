@@ -48,7 +48,7 @@ public interface AuditService {
     /**
      * 读取待审核资料关联的实际文件，仅供管理员在作出审核决定前核验内容。
      */
-    ReviewFileInfo loadReviewFile(Long resourceId);
+    ReviewFileInfo loadReviewFile(Long resourceId, Long revision);
 
     /**
      * 审核文件流及安全响应头所需元数据，不暴露内部存储路径。

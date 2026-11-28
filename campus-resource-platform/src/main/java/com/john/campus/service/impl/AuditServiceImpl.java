@@ -162,9 +162,10 @@ public class AuditServiceImpl implements AuditService {
         if (!resource.isPendingReview()) {
             throw new BusinessException(ErrorCode.RESOURCE_STATUS_INVALID, "只有待审核资料可以审核通过");
         }
+        requireReviewRevision(resource, dto == null ? null : dto.getRevision());
 
         LocalDateTime approvedAt = LocalDateTime.now();
-        int updatedRows = resourceMapper.approvePendingReview(resourceId, approvedAt);
+        int updatedRows = resourceMapper.approvePendingReview(resourceId, approvedAt, resource.getRevision());
         if (updatedRows == 0) {
             // SQL 旧状态条件未命中时，说明资料被并发审核或状态已不允许当前动作。
             throw new BusinessException(ErrorCode.RESOURCE_STATUS_INVALID, "资料状态已变化，无法审核通过");
@@ -197,8 +198,9 @@ public class AuditServiceImpl implements AuditService {
         if (!resource.isPendingReview()) {
             throw new BusinessException(ErrorCode.RESOURCE_STATUS_INVALID, "只有待审核资料可以审核拒绝");
         }
+        requireReviewRevision(resource, dto.getRevision());
 
-        int updatedRows = resourceMapper.rejectPendingReview(resourceId, rejectReason);
+        int updatedRows = resourceMapper.rejectPendingReview(resourceId, rejectReason, resource.getRevision());
         if (updatedRows == 0) {
             throw new BusinessException(ErrorCode.RESOURCE_STATUS_INVALID, "资料状态已变化，无法审核拒绝");
         }
@@ -229,9 +231,14 @@ public class AuditServiceImpl implements AuditService {
         if (!resource.isApproved()) {
             throw new BusinessException(ErrorCode.RESOURCE_STATUS_INVALID, "只有已通过资料可以下架");
         }
+        // 兼容迁移前已发布及首次通过的旧请求。编辑后重新发布需要明确指定版本。
+        if (dto.getRevision() == null && resource.getRevision() > 1) {
+            throw new BusinessException(ErrorCode.RESOURCE_STATUS_INVALID, "资料已变化，请刷新发布列表");
+        }
+        if (dto.getRevision() != null) requireReviewRevision(resource, dto.getRevision());
 
         LocalDateTime offlineAt = LocalDateTime.now();
-        int updatedRows = resourceMapper.offlineApprovedResource(resourceId, offlineReason, offlineAt);
+        int updatedRows = resourceMapper.offlineApprovedResource(resourceId, offlineReason, offlineAt, resource.getRevision());
         if (updatedRows == 0) {
             throw new BusinessException(ErrorCode.RESOURCE_STATUS_INVALID, "资料状态已变化，无法下架");
         }
@@ -302,7 +309,7 @@ public class AuditServiceImpl implements AuditService {
      * 管理员审核文件读取：权限校验先于资料查询，防止普通用户借错误差异探测待审核资料。
      */
     @Override
-    public ReviewFileInfo loadReviewFile(Long resourceId) {
+    public ReviewFileInfo loadReviewFile(Long resourceId, Long revision) {
         requireAdmin();
         validateResourceId(resourceId);
 
@@ -310,6 +317,7 @@ public class AuditServiceImpl implements AuditService {
         if (!resource.isPendingReview()) {
             throw new BusinessException(ErrorCode.RESOURCE_STATUS_INVALID, "仅待审核资料可以读取审核文件");
         }
+        requireReviewRevision(resource, revision);
 
         FileInfo fileInfo = fileInfoMapper.selectNormalById(resource.getFileId());
         if (fileInfo == null) {
@@ -324,6 +332,15 @@ public class AuditServiceImpl implements AuditService {
                 fileInfo.getOriginalName(),
                 fileInfo.getFileExt(),
                 fileResource.contentLength());
+    }
+
+    private void requireReviewRevision(Resource resource, Long revision) {
+        // 旧调用只允许处理首次提交，避免对已编辑或重提版本无意间执行操作。
+        long expected = revision == null ? 0L : revision;
+        if (expected < 0) throw new BusinessException(ErrorCode.PARAM_ERROR, "资料版本不合法");
+        if (resource.getRevision() != expected) {
+            throw new BusinessException(ErrorCode.RESOURCE_STATUS_INVALID, "资料已变化，请刷新审核列表");
+        }
     }
 
     /**
@@ -487,7 +504,8 @@ public class AuditServiceImpl implements AuditService {
                 resource.getFileId(),
                 resource.getUploaderId(),
                 resource.getStatus(),
-                resource.getCreatedAt()
+                resource.getCreatedAt(),
+                resource.getRevision()
         );
     }
 

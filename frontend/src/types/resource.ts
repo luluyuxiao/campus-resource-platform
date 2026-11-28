@@ -47,10 +47,22 @@ export interface MyResourceQuery {
 /** “我的上传”分页 records 中由接口文档明确的字段。 */
 export interface MyResourceItem {
   resourceId: number
+  revision: number
   title: string
   courseName: string
   status: number
   rejectReason: string | null
   offlineReason: string | null
   createdAt: string
+}
+
+export interface UpdateResourceRequest extends CreateResourceRequest {
+  revision: number
+}
+
+export interface MyResourceEdit extends Omit<UpdateResourceRequest, 'description' | 'tags'> {
+  resourceId: number
+  status: number
+  description: string | null
+  tags: string[]
 }

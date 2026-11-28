@@ -189,7 +189,7 @@ class ResourceControllerTest {
     @Test
     void listMyResourcesShouldBindStatusAndPageQuery() throws Exception {
         PageResult<MyResourceVO> pageResult = PageResult.of(
-                List.of(new MyResourceVO(300L, "Java 课件", "Java 程序设计", 0, null, null, LocalDateTime.now())),
+                List.of(new MyResourceVO(300L, "Java 课件", "Java 程序设计", 0, null, null, LocalDateTime.now(), 0L)),
                 2,
                 5,
                 6
@@ -282,7 +282,8 @@ class ResourceControllerTest {
                 0L,
                 BigDecimal.ZERO,
                 LocalDateTime.now(),
-                null
+                null,
+                0L
         );
     }
 }

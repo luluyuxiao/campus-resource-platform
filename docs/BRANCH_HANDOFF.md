@@ -1,5 +1,10 @@
 # 分支交接记录
 
+## 2026-11-28 资料生命周期第一阶段
+
+- 起始分支 `main@3b6b699`，开发分支 `codex/resource-lifecycle`。保留 `main` 与 `dev`。审核预览、资料状态与收藏修复的详细范围见阶段验收，存量库上线前需先执行 `20261128_resource_revision.sql`。
+- 阶段验证使用隔离 MySQL、Redis、临时上传目录与 Nginx 副本。后端 `mvn clean verify` 打包成功，前端 `npm run test:unit` 与 `npm run build` 通过。 [阶段验收](test/2026-11-28-resource-lifecycle-report.md) · [实施路线](project-improvement/05-platform-evolution-roadmap.md)
+
 ## 2026-11-07 同步 dev、排行榜修复与 main
 
 - 来源：`dev@f4f7fa0b`、排行榜 `afcac95e` 和原 main `db6601e9`；在临时集成分支合并验证，Redis 常量中的文件保护锁和自然周期 Key helper 均保留。仅本文件与状态文档有内容冲突，已保留两侧历史章节。

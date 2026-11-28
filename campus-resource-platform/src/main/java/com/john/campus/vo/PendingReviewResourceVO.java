@@ -29,5 +29,6 @@ public record PendingReviewResourceVO(
         Long fileId,
         Long uploaderId,
         Integer status,
-        LocalDateTime createdAt) {
+        LocalDateTime createdAt,
+        long revision) {
 }

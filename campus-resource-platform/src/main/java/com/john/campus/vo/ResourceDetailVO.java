@@ -36,5 +36,6 @@ public record ResourceDetailVO(
         Long favoriteCount,
         BigDecimal hotScore,
         LocalDateTime createdAt,
-        Boolean favorited) {
+        Boolean favorited,
+        long revision) {
 }

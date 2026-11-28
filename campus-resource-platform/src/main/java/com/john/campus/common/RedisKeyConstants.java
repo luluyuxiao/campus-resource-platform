@@ -39,10 +39,6 @@ public final class RedisKeyConstants {
      */
     public static final String RESOURCE_DETAIL_LOCK = "crp:lock:cache:resource:detail:%d";
 
-    /**
-     * 用户收藏集合 Key，Set 的 member 为 resourceId，用于加速收藏状态判断。
-     */
-    public static final String USER_FAVORITES = "crp:user:favorites:%d";
 
     /**
      * 热门搜索词排行榜 Key，使用 ZSet 记录归一化关键词和搜索次数。
@@ -141,12 +137,7 @@ public final class RedisKeyConstants {
         return String.format(RESOURCE_DETAIL_LOCK, resourceId);
     }
 
-    /**
-     * 生成用户收藏集合完整 Key，后续收藏模块统一通过此方法访问缓存。
-     */
-    public static String userFavorites(long userId) {
-        return String.format(USER_FAVORITES, userId);
-    }
+
 
     /** 热词只允许自然日、自然周、自然月桶，不支持总榜。 */
     public static String searchKeywordRank(RankingPeriod period, Instant eventTime) {

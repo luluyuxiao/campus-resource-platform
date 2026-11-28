@@ -1,6 +1,7 @@
 package com.john.campus.dto;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 import lombok.Getter;
 import lombok.Setter;
@@ -11,6 +12,9 @@ import lombok.Setter;
 @Getter
 @Setter
 public class AuditRejectDTO {
+
+    @PositiveOrZero
+    private Long revision;
 
     /**
      * 拒绝原因必须填写，上传者后续需要通过该原因理解如何修正资料。

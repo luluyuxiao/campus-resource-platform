@@ -20,5 +20,6 @@ public record MyResourceVO(
         Integer status,
         String rejectReason,
         String offlineReason,
-        LocalDateTime createdAt) {
+        LocalDateTime createdAt,
+        long revision) {
 }

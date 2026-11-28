@@ -244,7 +244,8 @@ public class ResourceDetailCacheServiceImpl implements ResourceDetailCacheServic
                 detail.favoriteCount(),
                 detail.hotScore(),
                 detail.createdAt(),
-                null);
+                null,
+                detail.revision());
     }
 
     private Duration resolveTtl() {

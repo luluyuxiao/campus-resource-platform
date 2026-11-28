@@ -338,7 +338,7 @@ class ResourceDetailCacheServiceImplTest {
                 5L,
                 new BigDecimal("88.50"),
                 LocalDateTime.of(2026, 8, 7, 10, 0),
-                favorited);
+                favorited, 0L);
     }
 
     private ResourceDetailCacheService lockedCacheService() {

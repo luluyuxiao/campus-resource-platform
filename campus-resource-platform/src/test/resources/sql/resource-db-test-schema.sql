@@ -1,5 +1,6 @@
 DROP TABLE IF EXISTS audit_record;
 DROP TABLE IF EXISTS download_delta_sync_item;
+DROP TABLE IF EXISTS favorite;
 DROP TABLE IF EXISTS `resource`;
 DROP TABLE IF EXISTS user_file_authorization;
 DROP TABLE IF EXISTS file_info;
@@ -58,6 +59,7 @@ CREATE TABLE `resource` (
   file_id BIGINT NOT NULL,
   uploader_id BIGINT NOT NULL,
   status TINYINT NOT NULL DEFAULT 0,
+  revision BIGINT NOT NULL DEFAULT 0,
   active_duplicate_guard TINYINT GENERATED ALWAYS AS (CASE WHEN status IN (0, 1) THEN 1 ELSE NULL END),
   reject_reason VARCHAR(500),
   offline_reason VARCHAR(500),
@@ -87,6 +89,16 @@ CREATE TABLE download_delta_sync_item (
   PRIMARY KEY (id),
   UNIQUE KEY uk_download_delta_sync_batch_resource (batch_id, resource_id),
   KEY idx_download_delta_sync_confirmed_created (confirmed_at, created_at)
+);
+
+CREATE TABLE favorite (
+  id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  user_id BIGINT NOT NULL,
+  resource_id BIGINT NOT NULL,
+  status TINYINT NOT NULL DEFAULT 1,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_favorite_user_resource (user_id, resource_id)
 );
 
 CREATE TABLE audit_record (

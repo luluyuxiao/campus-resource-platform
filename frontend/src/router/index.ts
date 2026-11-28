@@ -39,6 +39,13 @@ export const routes: RouteRecordRaw[] = [
         meta: { requiresAuth: true },
       },
       {
+        path: 'me/uploads/:resourceId/edit',
+        name: 'edit-my-resource',
+        component: UploadView,
+        props: (route) => ({ key: route.path, editResourceId: Number(route.params.resourceId) }),
+        meta: { requiresAuth: true },
+      },
+      {
         path: 'me/favorites',
         name: 'my-favorites',
         component: MyFavoritesView,

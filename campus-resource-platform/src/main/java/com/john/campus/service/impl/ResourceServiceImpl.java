@@ -5,6 +5,7 @@ import com.john.campus.common.PageResult;
 import com.john.campus.common.UserContextHolder;
 import com.john.campus.dto.PageQuery;
 import com.john.campus.dto.ResourceCreateDTO;
+import com.john.campus.dto.ResourceUpdateDTO;
 import com.john.campus.entity.Category;
 import com.john.campus.entity.FileInfo;
 import com.john.campus.entity.Resource;
@@ -13,8 +14,10 @@ import com.john.campus.mapper.CategoryMapper;
 import com.john.campus.mapper.FileInfoMapper;
 import com.john.campus.mapper.ResourceMapper;
 import com.john.campus.mapper.UserFileAuthorizationMapper;
+import com.john.campus.service.RankingService;
 import com.john.campus.service.ResourceDetailCacheService;
 import com.john.campus.service.ResourceService;
+import com.john.campus.vo.MyResourceEditVO;
 import com.john.campus.vo.MyResourceVO;
 import com.john.campus.vo.ResourceCreateVO;
 import com.john.campus.vo.ResourceDetailVO;
@@ -22,12 +25,17 @@ import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 
 /**
@@ -35,6 +43,8 @@ import org.springframework.util.StringUtils;
  */
 @Service
 public class ResourceServiceImpl implements ResourceService {
+
+    private static final Logger log = LoggerFactory.getLogger(ResourceServiceImpl.class);
 
     /**
      * 资料标题、课程名、标签等长度限制与数据库字段和 DTO 校验保持一致。
@@ -71,6 +81,7 @@ public class ResourceServiceImpl implements ResourceService {
      * 公开详情共享缓存；部分 Mapper 切片测试未装配 Redis 组件时允许为空并直接回源 MySQL。
      */
     private final ResourceDetailCacheService resourceDetailCacheService;
+    private final RankingService rankingService;
 
     @Autowired
     public ResourceServiceImpl(
@@ -78,27 +89,14 @@ public class ResourceServiceImpl implements ResourceService {
             FileInfoMapper fileInfoMapper,
             CategoryMapper categoryMapper,
             UserFileAuthorizationMapper userFileAuthorizationMapper,
-            ObjectProvider<ResourceDetailCacheService> resourceDetailCacheServiceProvider) {
+            ObjectProvider<ResourceDetailCacheService> resourceDetailCacheServiceProvider,
+            ObjectProvider<RankingService> rankingServiceProvider) {
         this.resourceMapper = resourceMapper;
         this.fileInfoMapper = fileInfoMapper;
         this.categoryMapper = categoryMapper;
         this.userFileAuthorizationMapper = userFileAuthorizationMapper;
         this.resourceDetailCacheService = resourceDetailCacheServiceProvider.getIfAvailable();
-    }
-
-    /**
-     * 保留现有纯 Mapper 测试的构造入口；生产环境由 Spring 使用带缓存提供器的构造方法。
-     */
-    public ResourceServiceImpl(
-            ResourceMapper resourceMapper,
-            FileInfoMapper fileInfoMapper,
-            CategoryMapper categoryMapper,
-            UserFileAuthorizationMapper userFileAuthorizationMapper) {
-        this.resourceMapper = resourceMapper;
-        this.fileInfoMapper = fileInfoMapper;
-        this.categoryMapper = categoryMapper;
-        this.userFileAuthorizationMapper = userFileAuthorizationMapper;
-        this.resourceDetailCacheService = null;
+        this.rankingService = rankingServiceProvider.getIfAvailable();
     }
 
     /**
@@ -109,7 +107,22 @@ public class ResourceServiceImpl implements ResourceService {
     public ResourceCreateVO create(ResourceCreateDTO dto) {
         validateCreateDTO(dto);
         Long uploaderId = UserContextHolder.getRequiredUserId();
+        validateReferences(dto, uploaderId);
 
+        long duplicateCount = resourceMapper.countActiveByUploaderAndFileId(uploaderId, dto.getFileId());
+        if (duplicateCount > 0) throw duplicateResource();
+
+        Resource resource = buildPendingResource(dto, uploaderId);
+        try {
+            resourceMapper.insert(resource);
+        } catch (DuplicateKeyException ex) {
+            // 数据库唯一索引封住并发“同时查不到、同时插入”的竞态。
+            throw duplicateResource();
+        }
+        return toCreateVO(resource);
+    }
+
+    private void validateReferences(ResourceCreateDTO dto, Long uploaderId) {
         FileInfo fileInfo = fileInfoMapper.selectNormalById(dto.getFileId());
         if (fileInfo == null) {
             // 只允许引用正常文件，避免资料指向不存在或已删除的物理文件。
@@ -126,20 +139,105 @@ public class ResourceServiceImpl implements ResourceService {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "分类不存在或已禁用");
         }
 
-        long duplicateCount = resourceMapper.countActiveByUploaderAndFileId(uploaderId, dto.getFileId());
-        if (duplicateCount > 0) {
-            // 待审核或已通过资料仍有业务效力，同一用户重复提交同一文件会造成审核噪音。
-            throw new BusinessException(ErrorCode.DATA_DUPLICATE, "已提交过相同文件的待审核或已通过资料");
-        }
+    }
 
-        Resource resource = buildPendingResource(dto, uploaderId);
+    @Override
+    public MyResourceEditVO getMyResourceForEdit(Long resourceId) {
+        Resource current = requireOwnedResource(resourceId);
+        requireEditable(current);
+        return toEditVO(current);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public MyResourceEditVO updateMyResource(Long resourceId, ResourceUpdateDTO dto) {
+        Resource current = requireOwnedResource(resourceId);
+        requireEditable(current);
+        validateCreateDTO(dto);
+        requireRevision(current, dto.getRevision());
+        validateReferences(dto, current.getUploaderId());
+
+        Resource replacement = buildPendingResource(dto, current.getUploaderId());
+        replacement.setId(resourceId);
         try {
-            resourceMapper.insert(resource);
+            if (resourceMapper.replaceOwnedResource(replacement, current.getRevision()) != 1) {
+                throw staleResource();
+            }
         } catch (DuplicateKeyException ex) {
-            // 前置查询负责友好提示，数据库条件唯一索引负责封住并发“同时查不到、同时插入”的竞态。
-            throw new BusinessException(ErrorCode.DATA_DUPLICATE, "已提交过相同文件的待审核或已通过资料");
+            throw duplicateResource();
         }
-        return toCreateVO(resource);
+        replacement.setRevision(current.getRevision() + 1);
+        if (current.isApproved()) retirePublicResourceAfterCommit(resourceId, false);
+        return toEditVO(replacement);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteMyResource(Long resourceId, Long revision) {
+        Resource current = requireOwnedResource(resourceId);
+        if (revision == null || revision < 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "资料版本不合法");
+        }
+        if (Integer.valueOf(Resource.STATUS_DELETED).equals(current.getStatus())) return;
+        requireRevision(current, revision);
+        if (resourceMapper.deleteOwnedResource(resourceId, current.getUploaderId(), revision) != 1) {
+            Resource latest = resourceMapper.selectByIdForUpdate(resourceId);
+            if (latest != null && Integer.valueOf(Resource.STATUS_DELETED).equals(latest.getStatus())) return;
+            throw staleResource();
+        }
+        retirePublicResourceAfterCommit(resourceId, true);
+    }
+
+    private Resource requireOwnedResource(Long resourceId) {
+        Long uploaderId = UserContextHolder.getRequiredUserId();
+        validateResourceId(resourceId);
+        Resource resource = resourceMapper.selectById(resourceId);
+        if (resource == null || !Objects.equals(uploaderId, resource.getUploaderId())) {
+            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "资料不存在");
+        }
+        return resource;
+    }
+
+    private void requireEditable(Resource resource) {
+        if (!resource.isPendingReview() && !resource.isApproved()
+                && !Integer.valueOf(Resource.STATUS_REJECTED).equals(resource.getStatus())) {
+            throw new BusinessException(ErrorCode.RESOURCE_STATUS_INVALID, "当前状态不允许编辑资料");
+        }
+    }
+
+    private void requireRevision(Resource resource, Long revision) {
+        if (revision == null || revision < 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "资料版本不合法");
+        }
+        if (revision != resource.getRevision()) throw staleResource();
+    }
+
+    private BusinessException staleResource() {
+        return new BusinessException(ErrorCode.RESOURCE_STATUS_INVALID, "资料已变化，请刷新后重试");
+    }
+
+    private BusinessException duplicateResource() {
+        return new BusinessException(ErrorCode.DATA_DUPLICATE, "已提交过相同文件的待审核或已通过资料");
+    }
+
+    private void retirePublicResourceAfterCommit(long resourceId, boolean deleted) {
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                try {
+                    if (resourceDetailCacheService != null) resourceDetailCacheService.invalidate(resourceId);
+                } catch (RuntimeException ex) {
+                    log.warn("资料更新后详情缓存失效失败，resourceId={}", resourceId, ex);
+                }
+                if (deleted && rankingService != null) {
+                    try {
+                        rankingService.removeOfflineResource(resourceId);
+                    } catch (RuntimeException ex) {
+                        log.warn("资料删除后榜单移除失败，resourceId={}", resourceId, ex);
+                    }
+                }
+            }
+        });
     }
 
     /**
@@ -147,23 +245,37 @@ public class ResourceServiceImpl implements ResourceService {
      */
     @Override
     public ResourceDetailVO getPublicDetail(Long resourceId) {
+        validateResourceId(resourceId);
+        if (resourceDetailCacheService == null) return loadPublicDetailFromDatabase(resourceId);
+
+        // 只查主键、状态和版本。Redis 失效失败时，旧快照不能越过 MySQL 的可见性边界。
+        Resource visibility = requirePublic(resourceMapper.selectVisibilityById(resourceId));
+        ResourceDetailVO detail = resourceDetailCacheService.getOrLoad(resourceId,
+                () -> loadPublicDetailFromDatabase(resourceId));
+        if (detail.revision() == visibility.getRevision()) return detail;
+
+        ResourceDetailVO current = loadPublicDetailFromDatabase(resourceId);
+        resourceDetailCacheService.cachePublicDetail(current);
+        return current;
+    }
+
+    private void validateResourceId(Long resourceId) {
         if (resourceId == null || resourceId <= 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "资料 ID 不合法");
         }
-
-        if (resourceDetailCacheService == null) {
-            return loadPublicDetailFromDatabase(resourceId);
-        }
-        return resourceDetailCacheService.getOrLoad(
-                resourceId,
-                () -> loadPublicDetailFromDatabase(resourceId));
     }
 
     /**
      * MySQL loader 只承担原有可见性校验与 VO 组装；是否加锁、二次检查和回填统一由缓存 Service 决定。
      */
     private ResourceDetailVO loadPublicDetailFromDatabase(Long resourceId) {
-        Resource resource = resourceMapper.selectById(resourceId);
+        Resource resource = requirePublic(resourceMapper.selectById(resourceId));
+        Category category = categoryMapper.selectEnabledById(resource.getCategoryId());
+        String categoryName = category == null ? null : category.getCategoryName();
+        return toDetailVO(resource, categoryName);
+    }
+
+    private Resource requirePublic(Resource resource) {
         if (resource == null) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "资料不存在");
         }
@@ -172,9 +284,7 @@ public class ResourceServiceImpl implements ResourceService {
             throw new BusinessException(ErrorCode.RESOURCE_STATUS_INVALID, "资料未审核通过或已下架");
         }
 
-        Category category = categoryMapper.selectEnabledById(resource.getCategoryId());
-        String categoryName = category == null ? null : category.getCategoryName();
-        return toDetailVO(resource, categoryName);
+        return resource;
     }
 
     /**
@@ -390,7 +500,8 @@ public class ResourceServiceImpl implements ResourceService {
                 resource.getFavoriteCount(),
                 resource.getHotScore(),
                 resource.getCreatedAt(),
-                null
+                null,
+                resource.getRevision()
         );
     }
 
@@ -405,7 +516,14 @@ public class ResourceServiceImpl implements ResourceService {
                 resource.getStatus(),
                 resource.getRejectReason(),
                 resource.getOfflineReason(),
-                resource.getCreatedAt()
+                resource.getCreatedAt(),
+                resource.getRevision()
         );
+    }
+
+    private MyResourceEditVO toEditVO(Resource resource) {
+        return new MyResourceEditVO(resource.getId(), resource.getRevision(), resource.getTitle(),
+                resource.getDescription(), resource.getFileId(), resource.getCategoryId(), resource.getCourseName(),
+                resource.getResourceType(), splitTags(resource.getTags()), resource.getStatus());
     }
 }

@@ -29,7 +29,7 @@ describe('PublishedResourcesView', () => {
     session.setSession('admin-published-token', { userId: 90001, username: 'admin', nickname: '管理员', email: null, role: 2, status: 1 })
     vi.mocked(getCategories).mockResolvedValue([{ categoryId: 10, parentId: 0, categoryName: '计算机基础', description: null, sortOrder: 1 }])
     vi.mocked(searchResources).mockResolvedValue({
-      records: [{ resourceId: 20001, title: '数据结构期末复习提纲', description: '重点知识', courseName: '数据结构', resourceType: 2, tags: ['复习'], downloadCount: 128, favoriteCount: 35, hotScore: 745, createdAt: '2026-07-02T10:00:00' }],
+      records: [{ resourceId: 20001, revision: 3, title: '数据结构期末复习提纲', description: '重点知识', courseName: '数据结构', resourceType: 2, tags: ['复习'], downloadCount: 128, favoriteCount: 35, hotScore: 745, createdAt: '2026-07-02T10:00:00' }],
       pageNo: 1, pageSize: 10, total: 1, pages: 1,
     })
     vi.mocked(getAuditRecords).mockResolvedValue([{ auditRecordId: 50003, resourceId: 20001, auditorId: 90001, actionType: 3, beforeStatus: 1, afterStatus: 3, auditReason: '版权风险', createdAt: '2026-07-02T12:00:00' }])
@@ -71,7 +71,7 @@ describe('PublishedResourcesView', () => {
     await wrapper.get('[data-test="offline-submit"]').trigger('click')
     await flushPromises()
     expect(confirm).toHaveBeenCalled()
-    expect(offlineResource).toHaveBeenCalledWith(20001, { offlineReason: '版权风险' })
+    expect(offlineResource).toHaveBeenCalledWith(20001, { offlineReason: '版权风险', revision: 3 })
     expect(searchResources).toHaveBeenCalledTimes(2)
   })
 })

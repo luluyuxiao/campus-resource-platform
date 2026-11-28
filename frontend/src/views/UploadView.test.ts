@@ -6,12 +6,14 @@ import UploadView from './UploadView.vue'
 const { calculateFileMd5 } = vi.hoisted(() => ({ calculateFileMd5: vi.fn() }))
 const { checkFileDuplicate, uploadFile } = vi.hoisted(() => ({ checkFileDuplicate: vi.fn(), uploadFile: vi.fn() }))
 const { getCategories } = vi.hoisted(() => ({ getCategories: vi.fn() }))
-const { createResource } = vi.hoisted(() => ({ createResource: vi.fn() }))
+const { createResource, getMyResourceForEdit, updateMyResource } = vi.hoisted(() => ({
+  createResource: vi.fn(), getMyResourceForEdit: vi.fn(), updateMyResource: vi.fn(),
+}))
 
 vi.mock('../utils/file-md5', () => ({ calculateFileMd5 }))
 vi.mock('../api/files', () => ({ checkFileDuplicate, uploadFile }))
 vi.mock('../api/categories', () => ({ getCategories }))
-vi.mock('../api/resources', () => ({ createResource }))
+vi.mock('../api/resources', () => ({ createResource, getMyResourceForEdit, updateMyResource }))
 
 // 简化 Select 的 DOM 交互，专注验证页面向创建资料接口传递的业务数据。
 const selectStub = {
@@ -91,5 +93,21 @@ describe('UploadView', () => {
     expect(wrapper.text()).toContain('资料 ID：20001')
     expect(wrapper.text()).toContain('待审核')
     expect(wrapper.get('[data-test="my-uploads-link"]').attributes('href')).toBe('/me/uploads')
+  })
+
+  it('应恢复拒绝资料的原文件并按版本重新提交', async () => {
+    const rejected = { resourceId: 20001, revision: 1, fileId: 30001, title: '被拒绝的资料', description: null,
+      categoryId: 10, courseName: '数据结构', resourceType: 2, tags: ['复习'], status: 2 }
+    getMyResourceForEdit.mockResolvedValue(rejected)
+    updateMyResource.mockResolvedValue({ ...rejected, title: '重新提交的资料', revision: 2, status: 0 })
+    const wrapper = mount(UploadView, { props: { editResourceId: 20001 }, global: { plugins: [ElementPlus] } })
+    await flushPromises()
+    expect((wrapper.get('[data-test="metadata-title"]').element as HTMLInputElement).value).toBe(rejected.title)
+    await wrapper.get('[data-test="metadata-title"]').setValue('重新提交的资料')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(updateMyResource).toHaveBeenCalledWith(20001, expect.objectContaining({ revision: 1, fileId: 30001, title: '重新提交的资料' }))
+    expect(createResource).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('资料已更新，等待管理员审核')
   })
 })

@@ -79,7 +79,7 @@ class AuditServiceImplTest {
         pendingResource.setId(100L);
         pendingResource.setStatus(Resource.STATUS_PENDING_REVIEW);
         when(resourceMapper.selectById(100L)).thenReturn(pendingResource);
-        when(resourceMapper.approvePendingReview(org.mockito.ArgumentMatchers.eq(100L), org.mockito.ArgumentMatchers.any()))
+        when(resourceMapper.approvePendingReview(org.mockito.ArgumentMatchers.eq(100L), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(0L)))
                 .thenReturn(1);
         TransactionSynchronizationManager.initSynchronization();
 
@@ -97,7 +97,7 @@ class AuditServiceImplTest {
         pendingResource.setId(100L);
         pendingResource.setStatus(Resource.STATUS_PENDING_REVIEW);
         when(resourceMapper.selectById(100L)).thenReturn(pendingResource);
-        when(resourceMapper.rejectPendingReview(100L, "内容不完整")).thenReturn(1);
+        when(resourceMapper.rejectPendingReview(100L, "内容不完整", 0L)).thenReturn(1);
         AuditRejectDTO dto = new AuditRejectDTO();
         dto.setRejectReason("内容不完整");
         TransactionSynchronizationManager.initSynchronization();
@@ -118,7 +118,7 @@ class AuditServiceImplTest {
         when(resourceMapper.offlineApprovedResource(
                 org.mockito.ArgumentMatchers.eq(100L),
                 org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any())).thenReturn(1);
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(0L))).thenReturn(1);
         ResourceOfflineDTO dto = new ResourceOfflineDTO();
         dto.setOfflineReason("版权风险");
         TransactionSynchronizationManager.initSynchronization();
@@ -147,7 +147,7 @@ class AuditServiceImplTest {
         when(fileStorageService.loadAsResource("C:/uploads/review.pdf"))
                 .thenReturn(new FileStorageService.FileResource(new ByteArrayInputStream(new byte[]{1, 2}), 2));
 
-        AuditService.ReviewFileInfo result = auditService.loadReviewFile(100L);
+        AuditService.ReviewFileInfo result = auditService.loadReviewFile(100L, null);
 
         org.junit.jupiter.api.Assertions.assertEquals("review.pdf", result.originalName());
         org.junit.jupiter.api.Assertions.assertEquals("pdf", result.fileExt());

@@ -110,8 +110,9 @@ public class AuditController {
      * 管理员读取待审核资料实际文件；响应禁止缓存，并由服务端扩展名白名单决定能否内联预览。
      */
     @GetMapping("/{resourceId}/review-file")
-    public ResponseEntity<InputStreamResource> reviewFile(@PathVariable Long resourceId) {
-        AuditService.ReviewFileInfo fileInfo = auditService.loadReviewFile(resourceId);
+    public ResponseEntity<InputStreamResource> reviewFile(@PathVariable Long resourceId,
+                                                          @RequestParam(required = false) Long revision) {
+        AuditService.ReviewFileInfo fileInfo = auditService.loadReviewFile(resourceId, revision);
         String fileExt = fileInfo.fileExt() == null
                 ? ""
                 : fileInfo.fileExt().toLowerCase(Locale.ROOT);

@@ -66,7 +66,8 @@ public class DownloadServiceImpl implements DownloadService {
      */
     private static final DefaultRedisScript<Long> CONSUME_DOWNLOAD_TICKET_SCRIPT =
             new DefaultRedisScript<>("""
-                    if redis.call('EXISTS', KEYS[1]) == 0 then
+                    local revision = redis.call('GET', KEYS[1])
+                    if revision ~= ARGV[1] and not (revision == '1' and ARGV[1] == 'revision:0') then
                         return 0
                     end
                     redis.call('DEL', KEYS[1])
@@ -153,7 +154,7 @@ public class DownloadServiceImpl implements DownloadService {
         downloadRecordMapper.insert(record);
 
         // 数据库记录只负责审计；真正的文件访问权由短期、随机、一次性的 Redis 票据承担。
-        String downloadTicket = createDownloadTicket(userId, record.getId());
+        String downloadTicket = createDownloadTicket(userId, record.getId(), resource.getRevision());
 
         // 去重判断：去重 Key 命中期内不重复计入下载量，但允许下载本身。
         boolean counted = tryCountDownload(userId, resourceId);
@@ -202,12 +203,13 @@ public class DownloadServiceImpl implements DownloadService {
         long total = downloadRecordMapper.countByUser(userId);
 
         // 批量查询资料标题，避免列表展示只有 ID 没有可读名称。
-        Map<Long, Resource> resourceMap = records.stream()
+        List<Long> resourceIds = records.stream()
                 .map(DownloadRecord::getResourceId)
                 .filter(Objects::nonNull)
                 .distinct()
-                .map(resourceMapper::selectById)
-                .filter(Objects::nonNull)
+                .toList();
+        Map<Long, Resource> resourceMap = resourceIds.isEmpty() ? Map.of() : resourceMapper.selectByIds(resourceIds).stream()
+                .filter(Resource::isVisibleToPublic)
                 .collect(Collectors.toMap(Resource::getId, r -> r, (existing, replacement) -> existing));
 
         List<MyDownloadRecordVO> voList = records.stream()
@@ -257,7 +259,7 @@ public class DownloadServiceImpl implements DownloadService {
 
         // 恢复窗口不消费一次性票据；确认文件健康后再原子消费，随后立即打开文件流。
         fileAvailabilityService.requireAvailable(fileInfo);
-        consumeDownloadTicket(currentUser.userId(), downloadRecordId, downloadTicket);
+        consumeDownloadTicket(currentUser.userId(), downloadRecordId, downloadTicket, resource.getRevision());
 
         FileStorageService.FileResource fileResource = fileStorageService.loadAsResource(fileInfo.getStoragePath());
         return new DownloadFileInfo(
@@ -270,7 +272,7 @@ public class DownloadServiceImpl implements DownloadService {
     /**
      * 签发随机票据时只把 SHA-256 摘要写入 Redis；Redis 故障必须失败关闭，不能回退到长期记录 ID。
      */
-    private String createDownloadTicket(Long userId, Long downloadRecordId) {
+    private String createDownloadTicket(Long userId, Long downloadRecordId, long revision) {
         for (int attempt = 0; attempt < 3; attempt++) {
             byte[] randomBytes = new byte[DOWNLOAD_TICKET_RANDOM_BYTES];
             SECURE_RANDOM.nextBytes(randomBytes);
@@ -278,7 +280,7 @@ public class DownloadServiceImpl implements DownloadService {
             String ticketKey = RedisKeyConstants.downloadTicket(userId, downloadRecordId, sha256(ticket));
             try {
                 Boolean created = stringRedisTemplate.opsForValue()
-                        .setIfAbsent(ticketKey, "1", DOWNLOAD_TICKET_TTL);
+                        .setIfAbsent(ticketKey, "revision:" + revision, DOWNLOAD_TICKET_TTL);
                 if (Boolean.TRUE.equals(created)) {
                     return ticket;
                 }
@@ -292,12 +294,12 @@ public class DownloadServiceImpl implements DownloadService {
     /**
      * 先按当前用户、记录和票据摘要定位 Key，再通过 Lua 原子删除；无效、过期和重放统一拒绝。
      */
-    private void consumeDownloadTicket(Long userId, Long downloadRecordId, String downloadTicket) {
+    private void consumeDownloadTicket(Long userId, Long downloadRecordId, String downloadTicket, long revision) {
         String ticketKey = RedisKeyConstants.downloadTicket(userId, downloadRecordId, sha256(downloadTicket));
         try {
             Long consumed = stringRedisTemplate.execute(
                     CONSUME_DOWNLOAD_TICKET_SCRIPT,
-                    List.of(ticketKey));
+                    List.of(ticketKey), "revision:" + revision);
             if (!Long.valueOf(1L).equals(consumed)) {
                 throw new BusinessException(ErrorCode.RESOURCE_STATUS_INVALID, "下载票据无效、已过期或已使用");
             }

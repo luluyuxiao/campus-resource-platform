@@ -4,14 +4,20 @@ import com.john.campus.common.ApiResponse;
 import com.john.campus.common.PageResult;
 import com.john.campus.dto.PageQuery;
 import com.john.campus.dto.ResourceCreateDTO;
+import com.john.campus.dto.ResourceUpdateDTO;
 import com.john.campus.service.ResourceService;
+import com.john.campus.vo.MyResourceEditVO;
 import com.john.campus.vo.MyResourceVO;
 import com.john.campus.vo.ResourceCreateVO;
 import com.john.campus.vo.ResourceDetailVO;
 import jakarta.validation.Valid;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -57,5 +63,23 @@ public class ResourceController {
             @RequestParam(required = false) Integer status,
             @Valid PageQuery pageQuery) {
         return ApiResponse.success(resourceService.listMyResources(status, pageQuery));
+    }
+
+    @GetMapping("/users/me/resources/{resourceId}")
+    public ResponseEntity<ApiResponse<MyResourceEditVO>> myResourceForEdit(@PathVariable Long resourceId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore().cachePrivate())
+                .body(ApiResponse.success(resourceService.getMyResourceForEdit(resourceId)));
+    }
+
+    @PutMapping("/users/me/resources/{resourceId}")
+    public ApiResponse<MyResourceEditVO> updateMyResource(
+            @PathVariable Long resourceId, @Valid @RequestBody ResourceUpdateDTO request) {
+        return ApiResponse.success(resourceService.updateMyResource(resourceId, request));
+    }
+
+    @DeleteMapping("/users/me/resources/{resourceId}")
+    public ApiResponse<Void> deleteMyResource(@PathVariable Long resourceId, @RequestParam Long revision) {
+        resourceService.deleteMyResource(resourceId, revision);
+        return ApiResponse.success(null);
     }
 }

@@ -1,6 +1,7 @@
 package com.john.campus.dto;
 
 import jakarta.validation.constraints.Size;
+import jakarta.validation.constraints.PositiveOrZero;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -10,6 +11,9 @@ import lombok.Setter;
 @Getter
 @Setter
 public class AuditApproveDTO {
+
+    @PositiveOrZero
+    private Long revision;
 
     /**
      * 审核意见允许为空；非空时限制长度，避免超过 audit_record.audit_reason 字段容量。

@@ -110,7 +110,7 @@ class AuditControllerTest {
                         200L,
                         10001L,
                         Resource.STATUS_PENDING_REVIEW,
-                        LocalDateTime.now()
+                        LocalDateTime.now(), 0L
                 )),
                 2,
                 5,
@@ -268,7 +268,7 @@ class AuditControllerTest {
     @Test
     void reviewFileShouldReturnInlinePdfWithSecurityHeaders() throws Exception {
         byte[] contentBytes = new byte[]{1, 2, 3};
-        when(auditService.loadReviewFile(100L)).thenReturn(new AuditService.ReviewFileInfo(
+        when(auditService.loadReviewFile(100L, null)).thenReturn(new AuditService.ReviewFileInfo(
                 new ByteArrayInputStream(contentBytes),
                 "待审核.pdf",
                 "pdf",
@@ -285,7 +285,7 @@ class AuditControllerTest {
                 .andExpect(header().string(HttpHeaders.CONTENT_DISPOSITION,
                         org.hamcrest.Matchers.containsString("inline")));
 
-        verify(auditService).loadReviewFile(100L);
+        verify(auditService).loadReviewFile(100L, null);
     }
 
     private RequestPostProcessor bearerToken() {

@@ -1,6 +1,7 @@
 package com.john.campus.dto;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 import lombok.Getter;
 import lombok.Setter;
@@ -11,6 +12,9 @@ import lombok.Setter;
 @Getter
 @Setter
 public class ResourceOfflineDTO {
+
+    @PositiveOrZero
+    private Long revision;
 
     /**
      * 下架原因必须填写，便于后台审计和上传者理解资料退出公开链路的原因。

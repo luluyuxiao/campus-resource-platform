@@ -12,18 +12,26 @@ import com.john.campus.dto.AuditApproveDTO;
 import com.john.campus.dto.AuditRejectDTO;
 import com.john.campus.dto.PageQuery;
 import com.john.campus.dto.ResourceOfflineDTO;
+import com.john.campus.dto.ResourceUpdateDTO;
 import com.john.campus.entity.AuditRecord;
 import com.john.campus.entity.Resource;
 import com.john.campus.exception.BusinessException;
 import com.john.campus.mapper.AuditRecordMapper;
 import com.john.campus.mapper.ResourceMapper;
 import com.john.campus.service.impl.AuditServiceImpl;
+import com.john.campus.service.impl.FavoriteServiceImpl;
 import com.john.campus.service.impl.RankingServiceImpl;
+import com.john.campus.service.impl.ResourceServiceImpl;
 import com.john.campus.vo.AuditRecordVO;
 import com.john.campus.vo.AuditResultVO;
 import com.john.campus.vo.PendingReviewResourceVO;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -42,7 +50,8 @@ import org.springframework.transaction.annotation.Transactional;
  * 审核服务数据库集成测试：使用本机 MySQL 执行真实 MyBatis XML，验证状态机、事务和审核记录留痕。
  */
 @MybatisTest
-@Import({MyBatisConfig.class, AuditServiceImpl.class, RankingServiceImpl.class})
+@Import({MyBatisConfig.class, AuditServiceImpl.class, RankingServiceImpl.class,
+        ResourceServiceImpl.class, FavoriteServiceImpl.class})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @TestPropertySource(properties = {
         "spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver",
@@ -72,6 +81,12 @@ class AuditServiceDatabaseIntegrationTest {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private ResourceService resourceService;
+
+    @Autowired
+    private FavoriteService favoriteService;
 
     /**
      * 数据库集成测试只验证 MyBatis 与事务，不读取真实磁盘文件。
@@ -271,6 +286,161 @@ class AuditServiceDatabaseIntegrationTest {
         assertThat(records.get(0).actionType()).isEqualTo(AuditRecord.ACTION_REJECT);
         assertThat(records.get(0).auditReason()).isEqualTo("内容不完整");
         assertThat(records.get(0).createdAt()).isNotNull();
+    }
+
+    @Test
+    void ownerCanResubmitRejectedVersionAndDeleteAfterApproval() {
+        insertLifecycleFixture();
+        mockAdmin();
+        AuditRejectDTO reject = new AuditRejectDTO();
+        reject.setRevision(0L);
+        reject.setRejectReason("需要补充正文");
+        auditService.reject(100L, reject);
+
+        UserContextHolder.set(new LoginUser(10002L, 1, "other-owner"));
+        assertThatThrownBy(() -> resourceService.getMyResourceForEdit(100L))
+                .isInstanceOf(BusinessException.class).extracting("code")
+                .isEqualTo(ErrorCode.RESOURCE_NOT_FOUND.getCode());
+        assertThatThrownBy(() -> resourceService.deleteMyResource(100L, 1L))
+                .isInstanceOf(BusinessException.class).extracting("code")
+                .isEqualTo(ErrorCode.RESOURCE_NOT_FOUND.getCode());
+
+        mockStudent();
+        assertThat(resourceService.getMyResourceForEdit(100L).status()).isEqualTo(Resource.STATUS_REJECTED);
+        assertThat(resourceService.updateMyResource(100L, lifecycleUpdate(1L)).revision()).isEqualTo(2L);
+        Resource resubmitted = resourceMapper.selectById(100L);
+        assertThat(resubmitted.getStatus()).isEqualTo(Resource.STATUS_PENDING_REVIEW);
+        assertThat(resubmitted.getRejectReason()).isNull();
+        assertThat(resubmitted.getApprovedAt()).isNull();
+
+        mockAdmin();
+        assertConflict(() -> auditService.approve(100L, new AuditApproveDTO()));
+        assertConflict(() -> auditService.loadReviewFile(100L, 0L));
+        AuditApproveDTO approve = new AuditApproveDTO();
+        approve.setRevision(2L);
+        auditService.approve(100L, approve);
+        assertThat(auditService.listAuditRecords(100L)).hasSize(2);
+        assertThat(resourceService.getPublicDetail(100L).title()).isEqualTo("修订后的资料");
+        ResourceOfflineDTO staleOffline = new ResourceOfflineDTO();
+        staleOffline.setOfflineReason("旧页面决策");
+        assertConflict(() -> auditService.offline(100L, staleOffline));
+
+        mockStudent();
+        resourceService.deleteMyResource(100L, 3L);
+        resourceService.deleteMyResource(100L, 3L);
+        assertThat(resourceMapper.selectById(100L).getStatus()).isEqualTo(Resource.STATUS_DELETED);
+        assertThat(resourceMapper.selectById(100L).getRevision()).isEqualTo(4L);
+        assertThat(resourceMapper.countActiveByUploaderAndFileId(STUDENT_USER_ID, 200L)).isZero();
+        assertConflict(() -> resourceService.getPublicDetail(100L));
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM file_info", Integer.class)).isEqualTo(1);
+    }
+
+    @Test
+    void concurrentEditAndApprovalCanCommitOnlyOneOperationForTheSameRevision() throws Exception {
+        insertLifecycleFixture();
+        var start = new CountDownLatch(1);
+        var workers = Executors.newFixedThreadPool(2);
+        try {
+            var edit = workers.submit(() -> applyWhenReady(start, () -> {
+                mockStudent();
+                resourceService.updateMyResource(100L, lifecycleUpdate(0L));
+            }));
+            var approve = workers.submit(() -> applyWhenReady(start, () -> {
+                mockAdmin();
+                auditService.approve(100L, new AuditApproveDTO());
+            }));
+            start.countDown();
+            assertThat(List.of(edit.get(10, TimeUnit.SECONDS), approve.get(10, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(true, false);
+        } finally {
+            workers.shutdownNow();
+        }
+        Resource latest = resourceMapper.selectById(100L);
+        assertThat(latest.getRevision()).isEqualTo(1L);
+        if (latest.isApproved()) {
+            assertThat(latest.getTitle()).isEqualTo("初次提交");
+            assertThat(auditRecordMapper.selectByResourceId(100L)).hasSize(1);
+        } else {
+            assertThat(latest.getTitle()).isEqualTo("修订后的资料");
+            assertThat(auditRecordMapper.selectByResourceId(100L)).isEmpty();
+        }
+    }
+
+    @Test
+    void favoriteStatusReadsEachRelationAndConcurrentRestorationCountsOnce() throws Exception {
+        insertLifecycleFixture();
+        mockAdmin();
+        auditService.approve(100L, new AuditApproveDTO());
+        insertResource(101L, STUDENT_USER_ID + 1, 200L, Resource.STATUS_APPROVED,
+                "另一个资料", Resource.TYPE_NOTE, LocalDateTime.now());
+        jdbcTemplate.update("INSERT INTO favorite (user_id, resource_id, status) VALUES (?, 100, 0), (?, 101, 1)",
+                STUDENT_USER_ID, STUDENT_USER_ID);
+        var start = new CountDownLatch(1);
+        var workers = Executors.newFixedThreadPool(8);
+        try {
+            var jobs = new ArrayList<Future<Boolean>>();
+            for (int index = 0; index < 8; index++) {
+                jobs.add(workers.submit(() -> applyWhenReady(start, () -> {
+                    mockStudent();
+                    favoriteService.favorite(100L);
+                })));
+            }
+            start.countDown();
+            for (var job : jobs) assertThat(job.get(10, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            workers.shutdownNow();
+        }
+        mockStudent();
+        assertThat(favoriteService.getFavoriteStatus(100L).favorited()).isTrue();
+        assertThat(favoriteService.getFavoriteStatus(101L).favorited()).isTrue();
+        assertThat(resourceMapper.selectById(100L).getFavoriteCount()).isEqualTo(1L);
+        resourceService.updateMyResource(100L, lifecycleUpdate(1L));
+        assertThat(favoriteService.listMyFavorites(new PageQuery()).records())
+                .filteredOn(row -> row.resourceId().equals(100L)).singleElement()
+                .satisfies(row -> assertThat(row.title()).isNull());
+        favoriteService.unfavorite(100L);
+        assertThat(favoriteService.getFavoriteStatus(100L).favorited()).isFalse();
+    }
+
+    private boolean applyWhenReady(CountDownLatch start, Runnable action) throws InterruptedException {
+        if (!start.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("并发测试启动超时");
+        try {
+            action.run();
+            return true;
+        } catch (BusinessException ex) {
+            assertThat(ex.getCode()).isEqualTo(ErrorCode.RESOURCE_STATUS_INVALID.getCode());
+            return false;
+        } finally {
+            UserContextHolder.clear();
+        }
+    }
+
+    private void insertLifecycleFixture() {
+        jdbcTemplate.update("INSERT INTO category (id, category_name) VALUES (?, '计算机')", CATEGORY_ID);
+        jdbcTemplate.update("""
+                INSERT INTO file_info (id, file_md5, original_name, stored_name, file_ext, storage_path, uploader_id)
+                VALUES (200, '0123456789abcdef0123456789abcdef', 'fixture.txt', 'fixture.txt', 'txt', 'fixture.txt', ?)
+                """, STUDENT_USER_ID);
+        jdbcTemplate.update("INSERT INTO user_file_authorization (user_id, file_id, source_type) VALUES (?, 200, 1)",
+                STUDENT_USER_ID);
+        insertResource(100L, STUDENT_USER_ID, 200L, Resource.STATUS_PENDING_REVIEW,
+                "初次提交", Resource.TYPE_NOTE, LocalDateTime.now());
+    }
+
+    private ResourceUpdateDTO lifecycleUpdate(long revision) {
+        ResourceUpdateDTO dto = new ResourceUpdateDTO();
+        dto.setRevision(revision);
+        dto.setFileId(200L);
+        dto.setTitle("修订后的资料");
+        dto.setCategoryId(CATEGORY_ID);
+        dto.setCourseName("计算机");
+        dto.setResourceType(Resource.TYPE_NOTE);
+        return dto;
+    }
+
+    private void assertConflict(ThrowingCallable action) {
+        assertThatThrownBy(action).isInstanceOf(BusinessException.class)
+                .extracting("code").isEqualTo(ErrorCode.RESOURCE_STATUS_INVALID.getCode());
     }
 
     private void mockAdmin() {

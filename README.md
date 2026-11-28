@@ -28,8 +28,8 @@
 | --- | --- |
 | 用户认证 | 注册、双 Token 登录与自动刷新、个人信息、BCrypt 密码哈希、JWT + Redis 会话撤销（兼容旧 Token 黑名单） |
 | 文件上传 | 大小与扩展名校验、MD5 + 文件大小去重、授权感知的秒传预检、本地文件存储 |
-| 资料管理 | 创建待审核资料、公开详情、我的上传、有效状态下的重复提交约束 |
-| 管理员审核 | 待审核列表、待审核文件读取、通过 / 拒绝 / 下架、审核流水 |
+| 资料管理 | 创建、所有者编辑和逻辑删除、拒绝后重提、公开详情、我的上传、有效状态下的重复提交约束 |
+| 管理员审核 | 待审核列表、PDF / 图片 / 文本预览、原件下载、版本校验、通过 / 拒绝 / 下架、审核流水 |
 | 资料搜索 | 关键词、分类、课程、类型、标签筛选，分页、排序白名单、热门搜索词 |
 | 下载与收藏 | 用户 / IP 下载限流、一次性下载票据、下载记录、幂等收藏、我的收藏 |
 | 排行榜 | 上海自然日 / 周 / 月资料与热词榜、累计总榜、下载 / 收藏联动、下载增量同步、热度快照、管理员总榜重建 |
@@ -45,7 +45,7 @@
 | 热门详情反复访问数据库 | Cache Aside、30～35 分钟随机 TTL、Redisson 互斥回填、审核失效与回填共享锁 | [ResourceDetailCacheServiceImpl](campus-resource-platform/src/main/java/com/john/campus/service/impl/ResourceDetailCacheServiceImpl.java)：公共缓存隔离用户态、故障回源、一致性边界 |
 | 下载请求过多与文件越权访问 | Redis ZSet + Lua 滑动窗口限流；60 秒一次性票据；归属、资料状态与文件路径检查 | [DownloadRateLimiterImpl](campus-resource-platform/src/main/java/com/john/campus/service/impl/DownloadRateLimiterImpl.java)、[DownloadServiceImpl](campus-resource-platform/src/main/java/com/john/campus/service/impl/DownloadServiceImpl.java)：原子限流与两步下载 |
 | 下载统计重试导致重复累加 | Redis Hash 增量、UUID 隔离批次、Redisson 看门狗锁；MySQL 批次唯一键与计数累加同事务 | [DownloadDeltaSyncServiceImpl](campus-resource-platform/src/main/java/com/john/campus/service/impl/DownloadDeltaSyncServiceImpl.java)、[DownloadDeltaPersistenceServiceImpl](campus-resource-platform/src/main/java/com/john/campus/service/impl/DownloadDeltaPersistenceServiceImpl.java)：幂等落库与失败重试 |
-| 重复收藏与计数偏差 | 用户 / 资料唯一索引、状态条件更新、收藏与计数事务、Redis Set 状态缓存 | [FavoriteServiceImpl](campus-resource-platform/src/main/java/com/john/campus/service/impl/FavoriteServiceImpl.java)：幂等接口与缓存降级 |
+| 重复收藏与计数偏差 | 用户 / 资料唯一索引、状态条件更新、收藏与计数事务、索引点查和并发恢复 | [FavoriteServiceImpl](campus-resource-platform/src/main/java/com/john/campus/service/impl/FavoriteServiceImpl.java) |
 
 这些实现有对应的单元或集成测试与设计说明。Redis 和 MySQL 之间仍有故障窗口，具体限制见[项目局限与演进路线](docs/interview/05-limitations-and-improvement-roadmap.md)，不将其表述为无条件的强一致性。
 
@@ -57,7 +57,9 @@ flowchart LR
     F --> R[创建待审核资料]
     R --> A{管理员审核}
     A -->|通过| P[公开搜索与详情]
-    A -->|拒绝| X[保留状态与审核记录]
+    A -->|拒绝| X[上传者修改并重提]
+    X --> A
+    P -->|上传者编辑| A
     P --> D[限流与票据下载]
     P --> C[收藏与取消收藏]
     D --> S[Redis 增量统计与热度排行]

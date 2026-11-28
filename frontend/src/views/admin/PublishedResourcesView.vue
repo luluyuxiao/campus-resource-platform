@@ -144,7 +144,7 @@ async function submitOffline() {
   errorMessage.value = ''
 
   try {
-    await offlineResource(resource.resourceId, { offlineReason: reason })
+    await offlineResource(resource.resourceId, { offlineReason: reason, revision: resource.revision })
     offlineDialogVisible.value = false
     // 公开搜索只返回 APPROVED，重新查询后下架资料将自然退出当前列表。
     await loadPublishedResources()

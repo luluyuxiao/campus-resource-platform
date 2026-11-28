@@ -28,5 +28,6 @@ public record SearchResourceVO(
         Long downloadCount,
         Long favoriteCount,
         BigDecimal hotScore,
-        LocalDateTime createdAt) {
+        LocalDateTime createdAt,
+        long revision) {
 }

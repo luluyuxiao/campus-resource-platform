@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
+import { deleteMyResource } from '../../api/resources'
 import { getMyResources } from '../../api/users'
 import { session } from '../../state/session'
 import type { PageResult } from '../../types/api'
@@ -12,6 +14,7 @@ const router = useRouter()
 const selectedStatus = ref<number | undefined>()
 const loading = ref(false)
 const errorMessage = ref('')
+const deletingResourceId = ref<number | null>(null)
 const result = ref<PageResult<MyResourceItem>>({
   records: [],
   pageNo: 1,
@@ -92,6 +95,31 @@ function getStatusTagType(status: number): 'info' | 'success' | 'danger' | 'warn
   return 'warning'
 }
 
+async function confirmDelete(item: MyResourceItem) {
+  if (deletingResourceId.value !== null) return
+  deletingResourceId.value = item.resourceId
+  try {
+    try {
+      await ElMessageBox.confirm(`删除“${item.title}”后将无法继续编辑或公开访问。`, '删除资料', {
+        type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消',
+      })
+    } catch {
+      return
+    }
+    await deleteMyResource(item.resourceId, item.revision)
+    ElMessage.success('资料已删除')
+    await loadMyUploads()
+    if (result.value.records.length === 0 && result.value.pageNo > 1) {
+      result.value.pageNo -= 1
+      await loadMyUploads()
+    }
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '删除资料失败'
+  } finally {
+    deletingResourceId.value = null
+  }
+}
+
 onMounted(() => {
   void loadMyUploads()
 })
@@ -128,6 +156,16 @@ onMounted(() => {
         </el-table-column>
         <el-table-column label="创建时间" min-width="170">
           <template #default="scope">{{ formatDateTime(scope.row.createdAt) }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="190">
+          <template #default="scope">
+            <el-space>
+              <RouterLink v-if="[0, 1, 2].includes(scope.row.status)" :to="{ name: 'edit-my-resource', params: { resourceId: scope.row.resourceId } }">
+                {{ scope.row.status === 2 ? '修改并重提' : '编辑' }}
+              </RouterLink>
+              <el-button v-if="scope.row.status !== 4" text type="danger" :data-test="`delete-upload-${scope.row.resourceId}`" :loading="deletingResourceId === scope.row.resourceId" @click="confirmDelete(scope.row)">删除</el-button>
+            </el-space>
+          </template>
         </el-table-column>
       </el-table>
 

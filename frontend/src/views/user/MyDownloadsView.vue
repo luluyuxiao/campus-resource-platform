@@ -105,7 +105,10 @@ onMounted(() => {
       <el-table v-loading="loading" :data="result.records" empty-text="暂无下载记录">
         <el-table-column prop="downloadRecordId" label="记录 ID" width="100" />
         <el-table-column label="资料标题" min-width="220">
-          <template #default="scope"><RouterLink :to="{ name: 'resource-detail', params: { resourceId: scope.row.resourceId } }">{{ scope.row.title }}</RouterLink></template>
+          <template #default="scope">
+            <RouterLink v-if="scope.row.title" :to="{ name: 'resource-detail', params: { resourceId: scope.row.resourceId } }">{{ scope.row.title }}</RouterLink>
+            <span v-else>资料暂不可用</span>
+          </template>
         </el-table-column>
         <el-table-column prop="fileId" label="文件 ID" width="100" />
         <el-table-column label="下载状态" width="110">
@@ -116,7 +119,7 @@ onMounted(() => {
         </el-table-column>
         <el-table-column label="操作" width="110" fixed="right">
           <template #default="scope">
-            <el-button :data-test="`redownload-${scope.row.resourceId}`" text type="primary" :loading="redownloadingResourceId === scope.row.resourceId" @click="redownload(scope.row.resourceId)">再次下载</el-button>
+            <el-button v-if="scope.row.title" :data-test="`redownload-${scope.row.resourceId}`" text type="primary" :loading="redownloadingResourceId === scope.row.resourceId" @click="redownload(scope.row.resourceId)">再次下载</el-button>
           </template>
         </el-table-column>
       </el-table>

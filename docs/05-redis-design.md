@@ -68,7 +68,6 @@ crp:stats:resource:download:delta
 | 用户登录态版本 | `crp:auth:user:token-version:{userId}` | String | 可不设置或与登录策略一致 |
 | 文件 MD5 去重缓存 | `crp:cache:file:md5:{fileMd5}:{fileSize}` | String | 6-24 小时 |
 | 文件保护单文件锁 | `crp:lock:file:protection:{fileId}` | Redisson RLock | 不传 leaseTime，使用看门狗自动续期 |
-| 用户收藏集合 | `crp:user:favorites:{userId}` | Set | 30 分钟 |
 
 ### 3.1 文件保护单文件锁
 
@@ -777,74 +776,11 @@ ABSENT -> 查 MySQL -> 命中写正缓存并查授权 / 未命中 SET NX 写负�
 - 一次 `GET` 即可得到三态判断，不需要 JSON 序列化依赖和字段兼容协议。
 - 缓存只负责候选定位，不保存路径、状态或授权信息，避免被误用为下载或权限依据。
 
-## 11. 用户收藏集合
+## 11. 收藏状态和热度
 
-实现状态：已由收藏模块首版落地。`FavoriteServiceImpl` 使用 `RedisKeyConstants.userFavorites(userId)` 统一生成 Key；MySQL `favorite` 表和唯一索引仍是最终事实来源。
+收藏状态按 `(user_id, resource_id)` 唯一索引查询 MySQL。早期 Set 的单次成员写入会产生部分集合，整组回填也会和取消交错。新版本停止读取和写入 `crp:user:favorites:{userId}`，旧 Key 由原 TTL 回收。
 
-### 11.1 Key 设计
-
-```text
-crp:user:favorites:{userId}
-```
-
-示例：
-
-```text
-crp:user:favorites:10001
-```
-
-### 11.2 数据结构
-
-Set。
-
-Member：
-
-```text
-resourceId
-```
-
-### 11.3 使用场景
-
-- 资料详情页快速判断当前用户是否已收藏。
-- 收藏接口防止重复收藏的第一层判断。
-- 取消收藏时快速移除资料 ID。
-
-### 11.4 TTL 策略
-
-实现 TTL：
-
-```text
-30 分钟
-```
-
-用户收藏关系最终以 MySQL `favorite` 表和唯一索引 `uk_favorite_user_resource` 为准。
-
-### 11.5 更新时机
-
-| 动作 | Redis 操作 |
-| --- | --- |
-| 查询收藏状态，缓存不存在 | 从 MySQL 查询收藏列表，写入 Set |
-| 收藏资料成功 | `SADD crp:user:favorites:{userId} {resourceId}` |
-| 取消收藏成功 | `SREM crp:user:favorites:{userId} {resourceId}` |
-| Redis 访问异常 | 仅记录日志，不影响 MySQL 主流程；等待 TTL 过期或下次缓存缺失时重建 |
-
-### 11.6 MySQL 一致性处理
-
-收藏接口流程：
-
-1. 先校验资料状态必须是 `APPROVED`。
-2. 在同一 MySQL 事务中插入或更新 `favorite`，并原子更新 `resource.favorite_count`。
-3. MySQL 事务提交成功后更新 Redis Set。
-4. 如果 Redis 更新失败，不影响主流程，记录日志并依赖 TTL 或下次查询重建。
-
-重复收藏必须由 MySQL 唯一索引兜底，而不是只依赖 Redis Set；当前实现会在事务结束后捕获 `DuplicateKeyException` 并返回幂等成功。
-
-### 11.7 为什么选择 Set
-
-- Set 天然适合保存“用户收藏了哪些资料 ID”。
-- `SISMEMBER` 判断是否收藏非常快。
-- `SADD` 天然幂等，重复加入不会产生多份数据。
-- 与 MySQL 唯一索引配合，可以同时保证性能和正确性。
+收藏关系和 `resource.favorite_count` 在同一事务更新。新增或恢复要求资料仍审核通过，取消继续支持已转为非公开的资料。并发恢复条件更新未命中时，使用当前读获取最新关系及计数。排行榜仍在事务提交成功后维护，Redis 热度异常只影响榜单派生数据。
 
 ## 12. Redis 与 MySQL 一致性总策略
 
@@ -854,7 +790,6 @@ resourceId
 
 - 资料详情缓存。
 - 文件 MD5 去重缓存。
-- 用户收藏集合。
 
 策略：
 
@@ -942,7 +877,6 @@ public final class RedisKeyConstants {
     public static final String TOKEN_BLACKLIST = "crp:auth:token:blacklist:%s";
     public static final String USER_TOKEN_VERSION = "crp:auth:user:token-version:%d";
     public static final String FILE_MD5_CACHE = "crp:cache:file:md5:%s:%d";
-    public static final String USER_FAVORITES = "crp:user:favorites:%d";
 
     private RedisKeyConstants() {}
 }

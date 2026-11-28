@@ -1,5 +1,11 @@
 # 当前项目状态
 
+## 业务闭环第一阶段（2026-11-28）
+
+- 管理员可预览待审文件并下载原件。上传者可编辑待审、已通过或已拒绝资料并提交审核，也可逻辑删除自己的资料。MySQL `revision` 约束状态流转和公开可见性，Redis 下载票据绑定当时的公开版本。
+- 收藏状态走 MySQL 唯一索引，修复不完整集合和并发恢复。前后端全量测试、隔离 MySQL 迁移及带真实 Redis 的浏览器联调均已执行。持久数据变更先迁移后上线。 [验收报告](test/2026-11-28-resource-lifecycle-report.md) · [数据库变更](database/database-change-log.md)
+- 第二至第四阶段的文件服务、异步全文检索、故障及性能验证任务在路线图中排期。 [实施路线](project-improvement/05-platform-evolution-roadmap.md)
+
 ## dev / main 完整同步（2026-11-07）
 
 - 集成来源为 `dev@f4f7fa0b`（在线文件保护）和 `codex/natural-period-ranking@afcac95e`（自然周期排行榜），包含原 `main@db6601e9`。生产代码自动合并；状态、交接两文档的新增章节冲突保留双方历史记录，以下旧章节中的“尚未合入 main”为当时状态。

@@ -129,6 +129,7 @@ CREATE TABLE IF NOT EXISTS `resource` (
   `file_id` BIGINT NOT NULL COMMENT '文件ID，逻辑关联file_info.id',
   `uploader_id` BIGINT NOT NULL COMMENT '上传用户ID，逻辑关联user.id',
   `status` TINYINT NOT NULL DEFAULT 0 COMMENT '审核状态: 0待审核 1已通过 2已拒绝 3已下架 4已删除',
+  `revision` BIGINT NOT NULL DEFAULT 0 COMMENT '资料内容或生命周期状态版本',
   `active_duplicate_guard` TINYINT GENERATED ALWAYS AS (CASE WHEN `status` IN (0, 1) THEN 1 ELSE NULL END) STORED COMMENT '有效资料防重标记: 待审核/已通过为1，其余状态为NULL',
   `reject_reason` VARCHAR(500) DEFAULT NULL COMMENT '最近一次拒绝原因',
   `offline_reason` VARCHAR(500) DEFAULT NULL COMMENT '最近一次下架原因',

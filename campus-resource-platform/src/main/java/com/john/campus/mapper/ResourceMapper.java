@@ -21,6 +21,15 @@ public interface ResourceMapper {
      */
     Resource selectById(@Param("id") Long id);
 
+    Resource selectByIdForUpdate(@Param("id") Long id);
+
+    Resource selectVisibilityById(@Param("id") Long id);
+
+    int replaceOwnedResource(@Param("resource") Resource resource, @Param("revision") long revision);
+
+    int deleteOwnedResource(@Param("id") long id, @Param("uploaderId") long uploaderId,
+                            @Param("revision") long revision);
+
     /**
      * 按资料 ID 批量查询记录，供收藏等列表接口补齐展示字段，调用方负责处理空集合。
      */
@@ -117,12 +126,14 @@ public interface ResourceMapper {
     /**
      * 审核通过待审核资料，旧状态条件用于防止重复审核和并发状态覆盖。
      */
-    int approvePendingReview(@Param("resourceId") Long resourceId, @Param("approvedAt") LocalDateTime approvedAt);
+    int approvePendingReview(@Param("resourceId") Long resourceId, @Param("approvedAt") LocalDateTime approvedAt,
+                             @Param("revision") long revision);
 
     /**
      * 审核拒绝待审核资料，只允许从 PENDING_REVIEW 状态流转到 REJECTED。
      */
-    int rejectPendingReview(@Param("resourceId") Long resourceId, @Param("rejectReason") String rejectReason);
+    int rejectPendingReview(@Param("resourceId") Long resourceId, @Param("rejectReason") String rejectReason,
+                            @Param("revision") long revision);
 
     /**
      * 下架已通过资料，只允许从 APPROVED 状态流转到 OFFLINE。
@@ -130,7 +141,8 @@ public interface ResourceMapper {
     int offlineApprovedResource(
             @Param("resourceId") Long resourceId,
             @Param("offlineReason") String offlineReason,
-            @Param("offlineAt") LocalDateTime offlineAt);
+            @Param("offlineAt") LocalDateTime offlineAt,
+            @Param("revision") long revision);
 
     /**
      * 原子调整资料收藏数，delta 仅允许收藏场景传入 +1 或 -1，避免读改写并发丢失。

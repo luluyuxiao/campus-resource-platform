@@ -83,7 +83,7 @@ class DownloadServiceImplTest {
         lenient().when(resourceMapper.selectById(100L)).thenReturn(approvedResource());
         lenient().when(fileInfoMapper.selectNormalById(200L)).thenReturn(normalFile());
         lenient().when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
-        lenient().when(valueOperations.setIfAbsent(anyString(), eq("1"), eq(Duration.ofSeconds(60))))
+        lenient().when(valueOperations.setIfAbsent(anyString(), eq("revision:0"), eq(Duration.ofSeconds(60))))
                 .thenReturn(true);
         // MyBatis-Plus 插入后会回填主键；单元测试显式模拟该行为，保证票据绑定真实记录 ID。
         lenient().doAnswer(invocation -> {
@@ -157,7 +157,7 @@ class DownloadServiceImplTest {
     void validTicketShouldBeConsumedBeforeLoadingApprovedResourceFile() {
         String ticket = "A".repeat(43);
         DownloadRecord record = downloadRecord();
-        when(stringRedisTemplate.execute(any(DefaultRedisScript.class), anyList())).thenReturn(1L);
+        when(stringRedisTemplate.execute(any(DefaultRedisScript.class), anyList(), eq("revision:0"))).thenReturn(1L);
         when(downloadRecordMapper.selectById(300L)).thenReturn(record);
         FileInfo fileInfo = normalFile();
         fileInfo.setStoragePath("C:/uploads/test.pdf");
@@ -177,7 +177,7 @@ class DownloadServiceImplTest {
     @SuppressWarnings("unchecked")
     void reusedTicketShouldBeRejectedAfterAvailabilityCheckAndBeforeFileRead() {
         when(downloadRecordMapper.selectById(300L)).thenReturn(downloadRecord());
-        when(stringRedisTemplate.execute(any(DefaultRedisScript.class), anyList())).thenReturn(0L);
+        when(stringRedisTemplate.execute(any(DefaultRedisScript.class), anyList(), eq("revision:0"))).thenReturn(0L);
 
         assertThatThrownBy(() -> downloadService.loadFile(300L, "A".repeat(43)))
                 .isInstanceOf(BusinessException.class)

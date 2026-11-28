@@ -2,7 +2,6 @@ package com.john.campus.service.impl;
 
 import com.john.campus.common.ErrorCode;
 import com.john.campus.common.PageResult;
-import com.john.campus.common.RedisKeyConstants;
 import com.john.campus.common.UserContextHolder;
 import com.john.campus.dto.PageQuery;
 import com.john.campus.entity.Favorite;
@@ -15,22 +14,18 @@ import com.john.campus.service.RankingService;
 import com.john.campus.vo.FavoriteResultVO;
 import com.john.campus.vo.FavoriteStatusVO;
 import com.john.campus.vo.MyFavoriteVO;
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * 收藏业务实现：MySQL 保存最终状态，Redis Set 仅用于加速收藏状态判断。
- * 数据库写操作由 TransactionTemplate 控制，确保 Redis 同步仅发生在提交成功后。
+ * 收藏状态和计数以 MySQL 为准，排行榜热度在事务提交后更新。
  */
 @Service
 public class FavoriteServiceImpl implements FavoriteService {
@@ -39,10 +34,6 @@ public class FavoriteServiceImpl implements FavoriteService {
      * Redis 缓存属于可降级依赖，发生异常时只记录日志，不能影响收藏主流程。
      */
     private static final Logger log = LoggerFactory.getLogger(FavoriteServiceImpl.class);
-    /**
-     * 用户收藏 Set 的缓存时长。到期后通过 MySQL 有效收藏记录重建，避免长期缓存与数据库状态偏离。
-     */
-    private static final Duration FAVORITE_CACHE_TTL = Duration.ofMinutes(30);
     /**
      * 我的收藏列表的默认分页参数，与 PageQuery 的默认值保持一致。
      */
@@ -71,10 +62,6 @@ public class FavoriteServiceImpl implements FavoriteService {
      */
     private final ResourceMapper resourceMapper;
     /**
-     * 可选 Redis 依赖。测试切片或 Redis 未装配时可返回 null，使收藏主流程仍能以 MySQL 正常工作。
-     */
-    private final ObjectProvider<StringRedisTemplate> stringRedisTemplateProvider;
-    /**
      * 显式控制 MySQL 事务边界：只包裹 favorite 和 resource 的写操作，提交后才执行 Redis 同步。
      */
     private final TransactionTemplate transactionTemplate;
@@ -86,18 +73,16 @@ public class FavoriteServiceImpl implements FavoriteService {
     public FavoriteServiceImpl(
             FavoriteMapper favoriteMapper,
             ResourceMapper resourceMapper,
-            ObjectProvider<StringRedisTemplate> stringRedisTemplateProvider,
             TransactionTemplate transactionTemplate,
             RankingService rankingService) {
         this.favoriteMapper = favoriteMapper;
         this.resourceMapper = resourceMapper;
-        this.stringRedisTemplateProvider = stringRedisTemplateProvider;
         this.transactionTemplate = transactionTemplate;
         this.rankingService = rankingService;
     }
 
     /**
-     * 收藏主流程：在独立 MySQL 事务中完成状态变更和计数更新，提交后再写 Redis Set。
+     * 收藏主流程：在独立 MySQL 事务中完成状态变更和计数更新，提交后再更新排行榜。
      * 并发插入触发唯一索引时，异常会在事务结束后转换为幂等成功，避免事务被标记为 rollback-only。
      */
     @Override
@@ -119,8 +104,6 @@ public class FavoriteServiceImpl implements FavoriteService {
             result = resolveDuplicateFavorite(userId, resourceId);
         }
 
-        // TransactionTemplate.execute 返回时 MySQL 已提交，Redis 失败仅影响缓存命中率。
-        addFavoriteToCache(userId, resourceId);
         if (!Boolean.TRUE.equals(result.duplicateIgnored())) {
             // 幂等重复收藏不改变 favorite_count，因此也不能重复增加排行榜分数。
             recordFavoriteHeatSafely(resourceId, true);
@@ -129,7 +112,7 @@ public class FavoriteServiceImpl implements FavoriteService {
     }
 
     /**
-     * 取消收藏：状态切换和收藏数递减在同一 MySQL 事务中，成功提交后移除 Redis 成员。
+     * 取消收藏：状态切换和收藏数递减在同一 MySQL 事务中。
      */
     @Override
     public FavoriteResultVO unfavorite(Long resourceId) {
@@ -139,41 +122,17 @@ public class FavoriteServiceImpl implements FavoriteService {
         FavoriteResultVO result = requireTransactionResult(transactionTemplate.execute(
                 transactionStatus -> cancelFavoriteInTransaction(userId, resourceId)));
 
-        removeFavoriteFromCache(userId, resourceId);
         // 能走到这里说明 1 -> 0 条件更新和收藏数递减均已提交，才允许扣减热度。
         recordFavoriteHeatSafely(resourceId, false);
         return result;
     }
 
-    /**
-     * 查询收藏状态：缓存 Key 存在时直接使用 SISMEMBER；缓存不存在或 Redis 故障时以 MySQL 为准。
-     */
     @Override
     public FavoriteStatusVO getFavoriteStatus(Long resourceId) {
         validateResourceId(resourceId);
         Long userId = UserContextHolder.getRequiredUserId();
-        StringRedisTemplate stringRedisTemplate = stringRedisTemplateProvider.getIfAvailable();
-        String cacheKey = RedisKeyConstants.userFavorites(userId);
-
-        if (stringRedisTemplate != null) {
-            try {
-                if (Boolean.TRUE.equals(stringRedisTemplate.hasKey(cacheKey))) {
-                    // Key 存在说明该用户的有效收藏集合已经加载完成，SISMEMBER 可直接给出 O(1) 判断结果。
-                    boolean favorited = Boolean.TRUE.equals(
-                            stringRedisTemplate.opsForSet().isMember(cacheKey, String.valueOf(resourceId)));
-                    return new FavoriteStatusVO(resourceId, favorited);
-                }
-            } catch (RuntimeException ex) {
-                // Redis 只是缓存加速层，访问失败时降级查询 MySQL。
-                log.warn("查询收藏缓存失败，降级 MySQL: userId={}, resourceId={}", userId, resourceId, ex);
-            }
-        }
-
-        // 缓存 Key 不存在时以 MySQL 为准；随后批量重建整组收藏，避免下次逐条查询数据库。
         Favorite favorite = favoriteMapper.selectByUserAndResource(userId, resourceId);
-        boolean favorited = isFavorited(favorite);
-        rebuildFavoriteCache(userId, stringRedisTemplate);
-        return new FavoriteStatusVO(resourceId, favorited);
+        return new FavoriteStatusVO(resourceId, isFavorited(favorite));
     }
 
     /**
@@ -221,9 +180,9 @@ public class FavoriteServiceImpl implements FavoriteService {
                     existing.getId(), Favorite.STATUS_CANCELED, Favorite.STATUS_FAVORITED);
             if (changed == 0) {
                 // 并发请求可能已先恢复收藏；重新读取后若已生效，仍按幂等成功返回。
-                Favorite latestFavorite = favoriteMapper.selectByUserAndResource(userId, resourceId);
+                Favorite latestFavorite = favoriteMapper.selectByUserAndResourceForUpdate(userId, resourceId);
                 if (isFavorited(latestFavorite)) {
-                    return toFavoriteResult(loadResource(resourceId), true, true);
+                    return toFavoriteResult(requireApprovedResource(resourceMapper.selectByIdForUpdate(resourceId)), true, true);
                 }
                 throw new BusinessException(ErrorCode.RESOURCE_STATUS_INVALID, "收藏状态已变化，请重试");
             }
@@ -231,7 +190,7 @@ public class FavoriteServiceImpl implements FavoriteService {
 
         // 只有新增或成功恢复收藏才增加计数，SQL 内部原子完成，避免读改写竞争。
         if (resourceMapper.updateFavoriteCount(resourceId, FAVORITE_COUNT_INCREMENT) != 1) {
-            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "资料不存在");
+            throw new BusinessException(ErrorCode.RESOURCE_STATUS_INVALID, "资料已下架或状态已变化，不能收藏");
         }
         return toFavoriteResult(loadResource(resourceId), true, false);
     }
@@ -266,7 +225,7 @@ public class FavoriteServiceImpl implements FavoriteService {
         Favorite existing = favoriteMapper.selectByUserAndResource(userId, resourceId);
         if (isFavorited(existing)) {
             // 另一个并发请求已完成收藏，当前请求无需再执行任何写操作。
-            return toFavoriteResult(loadResource(resourceId), true, true);
+            return toFavoriteResult(requireApprovedResource(resourceId), true, true);
         }
         if (existing == null) {
             // 唯一索引异常后仍查不到记录，说明写入结果不可确认，不能误报成功。
@@ -281,8 +240,11 @@ public class FavoriteServiceImpl implements FavoriteService {
      * 校验资料存在且审核通过，待审核、拒绝、下架和删除资料均不能新增收藏。
      */
     private Resource requireApprovedResource(Long resourceId) {
-        Resource resource = loadResource(resourceId);
-        if (!resource.isApproved()) {
+        return requireApprovedResource(loadResource(resourceId));
+    }
+
+    private Resource requireApprovedResource(Resource resource) {
+        if (resource == null || !resource.isApproved()) {
             throw new BusinessException(ErrorCode.RESOURCE_STATUS_INVALID, "资料未审核通过或已下架，不能收藏");
         }
         return resource;
@@ -313,41 +275,8 @@ public class FavoriteServiceImpl implements FavoriteService {
             return Map.of();
         }
         return resourceMapper.selectByIds(resourceIds).stream()
+                .filter(Resource::isVisibleToPublic)
                 .collect(Collectors.toMap(Resource::getId, resource -> resource, (existing, replacement) -> existing));
-    }
-
-    /**
-     * MySQL 提交后写入 Redis Set，并续期缓存；失败时仅记录日志。
-     */
-    private void addFavoriteToCache(Long userId, Long resourceId) {
-        StringRedisTemplate stringRedisTemplate = stringRedisTemplateProvider.getIfAvailable();
-        if (stringRedisTemplate == null) {
-            // Redis 未启用时 MySQL 结果仍已提交，缓存只是少一次加速机会。
-            return;
-        }
-        try {
-            String cacheKey = RedisKeyConstants.userFavorites(userId);
-            stringRedisTemplate.opsForSet().add(cacheKey, String.valueOf(resourceId));
-            stringRedisTemplate.expire(cacheKey, FAVORITE_CACHE_TTL);
-        } catch (RuntimeException ex) {
-            log.warn("写入收藏缓存失败: userId={}, resourceId={}", userId, resourceId, ex);
-        }
-    }
-
-    /**
-     * MySQL 提交后移除 Redis Set 成员；失败不影响已提交的取消收藏结果。
-     */
-    private void removeFavoriteFromCache(Long userId, Long resourceId) {
-        StringRedisTemplate stringRedisTemplate = stringRedisTemplateProvider.getIfAvailable();
-        if (stringRedisTemplate == null) {
-            return;
-        }
-        try {
-            stringRedisTemplate.opsForSet()
-                    .remove(RedisKeyConstants.userFavorites(userId), String.valueOf(resourceId));
-        } catch (RuntimeException ex) {
-            log.warn("移除收藏缓存失败: userId={}, resourceId={}", userId, resourceId, ex);
-        }
     }
 
     /**
@@ -362,28 +291,6 @@ public class FavoriteServiceImpl implements FavoriteService {
             }
         } catch (RuntimeException ex) {
             log.warn("记录收藏热度失败，收藏主流程已成功: resourceId={}, favorited={}", resourceId, favorited, ex);
-        }
-    }
-
-    /**
-     * 缓存缺失时从 MySQL 批量重建有效收藏集合；空集合不创建 Key，后续查询仍会以 MySQL 为准。
-     */
-    private void rebuildFavoriteCache(Long userId, StringRedisTemplate stringRedisTemplate) {
-        if (stringRedisTemplate == null) {
-            return;
-        }
-        try {
-            List<String> resourceIds = favoriteMapper.selectActiveResourceIdsByUser(userId).stream()
-                    .map(String::valueOf)
-                    .toList();
-            if (resourceIds.isEmpty()) {
-                return;
-            }
-            String cacheKey = RedisKeyConstants.userFavorites(userId);
-            stringRedisTemplate.opsForSet().add(cacheKey, resourceIds.toArray(String[]::new));
-            stringRedisTemplate.expire(cacheKey, FAVORITE_CACHE_TTL);
-        } catch (RuntimeException ex) {
-            log.warn("重建收藏缓存失败: userId={}", userId, ex);
         }
     }
 
@@ -407,7 +314,7 @@ public class FavoriteServiceImpl implements FavoriteService {
     }
 
     /**
-     * 我的收藏列表只展示资料公开字段，资料已删除时保留收藏记录但以空展示字段降级。
+     * 我的收藏列表只展示资料公开字段，资料不可公开时保留收藏记录，并省略资料展示字段。
      */
     private MyFavoriteVO toMyFavoriteVO(Favorite favorite, Resource resource) {
         return new MyFavoriteVO(
