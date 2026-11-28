@@ -1,36 +1,38 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { getCategories } from '../api/categories'
 import { searchResources } from '../api/search'
+import ResourcePreviewDialog from '../components/ResourcePreviewDialog.vue'
+import { session } from '../state/session'
 import type { PageResult } from '../types/api'
 import type { CategoryItem } from '../types/category'
+import type { ResourcePreviewTarget } from '../types/resource'
 import type { SearchResourceItem, SearchResourceQuery, SearchResourceSortBy } from '../types/search'
 import { getResourceTypeLabel } from '../types/enums'
 import { formatDateTime, formatNumber } from '../utils/format'
 
 const route = useRoute()
 const router = useRouter()
+const pageSize = 10
+const resourceTypes = [1, 2, 3, 4, 5, 99]
 const categories = ref<CategoryItem[]>([])
 const results = ref<PageResult<SearchResourceItem>>({
   records: [],
   pageNo: 1,
-  pageSize: 10,
+  pageSize,
   total: 0,
   pages: 0,
 })
 const loading = ref(false)
 const categoryError = ref('')
 const searchError = ref('')
+const preview = ref<ResourcePreviewTarget | null>(null)
+const previewLabel = computed(() => session.isLoggedIn.value ? '预览' : '登录后预览')
+let displayedQuery: SearchResourceQuery | undefined
 
-// 页面自己的初始分页值会明确传给后端，不依赖文档中未说明的服务端分页默认值。
-const filters = ref<SearchResourceQuery>({
-  keyword: typeof route.query.keyword === 'string' ? route.query.keyword : '',
-  sortBy: 'createdAt',
-  order: 'desc',
-  pageNo: 1,
-  pageSize: 10,
-})
+watch(() => route.fullPath, () => { preview.value = null })
 
 const sortOptions: Array<{ value: SearchResourceSortBy; label: string }> = [
   { value: 'createdAt', label: '最新创建' },
@@ -38,6 +40,31 @@ const sortOptions: Array<{ value: SearchResourceSortBy; label: string }> = [
   { value: 'downloadCount', label: '下载最多' },
   { value: 'favoriteCount', label: '收藏最多' },
 ]
+
+function routeText(key: keyof SearchResourceQuery) {
+  const value = route.query[key]
+  return typeof value === 'string' ? value : undefined
+}
+
+function routePositiveInt(key: keyof SearchResourceQuery, maximum = Number.MAX_SAFE_INTEGER) {
+  const value = Number(routeText(key))
+  return Number.isSafeInteger(value) && value > 0 && value <= maximum ? value : undefined
+}
+
+const routeResourceType = routePositiveInt('resourceType')
+// 后端以有符号 int 计算分页偏移。
+const maxPageNo = Math.floor((2 ** 31 - 1) / pageSize) + 1
+const filters = ref<SearchResourceQuery>({
+  keyword: routeText('keyword') ?? '',
+  categoryId: routePositiveInt('categoryId'),
+  courseName: routeText('courseName'),
+  resourceType: resourceTypes.find((type) => type === routeResourceType),
+  tag: routeText('tag'),
+  sortBy: sortOptions.find(({ value }) => value === routeText('sortBy'))?.value ?? 'createdAt',
+  order: routeText('order') === 'asc' ? 'asc' : 'desc',
+  pageNo: routePositiveInt('pageNo', maxPageNo) ?? 1,
+  pageSize,
+})
 
 const resultStart = computed(() => (results.value.total === 0 ? 0 : (results.value.pageNo - 1) * results.value.pageSize + 1))
 
@@ -65,12 +92,30 @@ async function loadResources() {
   searchError.value = ''
 
   try {
-    results.value = await searchResources(buildQuery())
+    const query = buildQuery()
+    results.value = await searchResources(query)
+    displayedQuery = { ...query, pageNo: results.value.pageNo }
   } catch (error) {
     searchError.value = error instanceof Error ? error.message : '资料搜索失败'
   } finally {
     loading.value = false
   }
+}
+
+function openPreview({ resourceId, revision, title }: SearchResourceItem) {
+  if (!session.isLoggedIn.value) {
+    const redirect = router.resolve({
+      name: 'search',
+      query: { ...displayedQuery, pageSize: undefined },
+    }).fullPath
+    void router.push({ name: 'login', query: { redirect } })
+    return
+  }
+  if (revision === undefined) {
+    ElMessage.warning('缺少资料版本，请重新搜索后再预览。')
+    return
+  }
+  preview.value = { resourceId, revision, title, scope: 'public' }
 }
 
 function submitSearch() {
@@ -91,7 +136,7 @@ function resetFilters() {
     sortBy: 'createdAt',
     order: 'desc',
     pageNo: 1,
-    pageSize: 10,
+    pageSize,
   }
   void router.replace({ name: 'search' })
   void loadResources()
@@ -150,7 +195,7 @@ onMounted(() => {
           <el-col :xs="24" :sm="12" :lg="8">
             <el-form-item label="资料类型">
               <el-select v-model="filters.resourceType" placeholder="全部类型" clearable class="search-view__control">
-                <el-option v-for="type in [1, 2, 3, 4, 5, 99]" :key="type" :label="getResourceTypeLabel(type)" :value="type" />
+                <el-option v-for="type in resourceTypes" :key="type" :label="getResourceTypeLabel(type)" :value="type" />
               </el-select>
             </el-form-item>
           </el-col>
@@ -185,7 +230,20 @@ onMounted(() => {
 
     <el-card class="search-view__results" shadow="never">
       <el-table v-loading="loading" :data="results.records" empty-text="暂无符合条件的公开资料">
-        <el-table-column prop="title" label="资料标题" min-width="190" />
+        <el-table-column label="资料标题" min-width="230">
+          <template #default="{ row }">
+            <div class="search-view__resource">
+              <span>{{ row.title }}</span>
+              <el-button
+                class="search-view__preview"
+                round
+                :data-test="`search-preview-${row.resourceId}`"
+                :aria-label="`${previewLabel}：${row.title}`"
+                @click="openPreview(row)"
+              >{{ previewLabel }}</el-button>
+            </div>
+          </template>
+        </el-table-column>
         <el-table-column prop="courseName" label="课程" min-width="120" />
         <el-table-column label="类型" width="110">
           <template #default="scope">{{ getResourceTypeLabel(scope.row.resourceType) }}</template>
@@ -220,5 +278,23 @@ onMounted(() => {
         @current-change="changePage"
       />
     </el-card>
+    <ResourcePreviewDialog v-model="preview" />
   </section>
 </template>
+
+<style scoped>
+.search-view__resource { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.search-view__preview {
+  --el-button-text-color: #215e9c;
+  --el-button-bg-color: #f1f5fa;
+  --el-button-border-color: #e0e8f2;
+  --el-button-hover-text-color: #174779;
+  --el-button-hover-bg-color: #e7eff8;
+  --el-button-hover-border-color: #c9d8e9;
+  padding-inline: 12px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .search-view__preview { transition: background-color 140ms, border-color 140ms, transform 140ms; }
+  .search-view__preview:active { transform: scale(0.97); }
+}
+</style>

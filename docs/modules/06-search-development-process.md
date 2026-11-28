@@ -3,6 +3,9 @@
 > 本文档遵循 `docs/AGENTS.md` 第 24 节《模块开发流程文档规范》生成。
 > 当前状态：**搜索模块首版主链路已完成（DTO/VO → Mapper SQL → Redis 热词 Key → Service → Controller），并已同步 API、Redis、进度、README 文档**。搜索模块基于审核模块产生的 `resource.status = 1 APPROVED` 资料集合，提供公开资料检索能力，并通过 Redis ZSet 记录热门搜索词。剩余待补充：搜索建议接口、搜索限流；热词 Service 自然周期测试见本次修正。
 
+## 搜索结果预览（2026-11-28）
+
+搜索结果在资料标题旁提供「预览」。点击后用该结果的 `resourceId` 和 `revision` 请求现有公开预览接口，在搜索页内打开文件。访客登录后恢复产生当前结果的筛选、排序和页码。离开搜索页或查询地址改变时取消预览并清理内容。 [验收记录](../test/2026-11-28-resource-lifecycle-report.md#从搜索结果预览)
 
 ## 自然周期热词修正（2026-11-07）
 
