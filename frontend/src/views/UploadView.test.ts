@@ -110,4 +110,36 @@ describe('UploadView', () => {
     expect(createResource).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('资料已更新，等待管理员审核')
   })
+
+  it('替换失败后可以重选同一文件并用新文件提交审核', async () => {
+    const resource = { resourceId: 20001, revision: 3, fileId: 30001, title: '原资料', description: null,
+      categoryId: 10, courseName: '数据结构', resourceType: 2, tags: [], status: 1 }
+    getMyResourceForEdit.mockResolvedValueOnce(resource)
+    checkFileDuplicate.mockResolvedValueOnce({ secondUpload: false, fileId: null })
+      .mockResolvedValueOnce({ secondUpload: false, fileId: null })
+    uploadFile.mockRejectedValueOnce(new Error('替换上传失败'))
+      .mockResolvedValueOnce({ fileId: 30002 })
+    updateMyResource.mockResolvedValueOnce({ ...resource, revision: 4, fileId: 30002, status: 0 })
+    const wrapper = mount(UploadView, { props: { editResourceId: 20001 }, global: { plugins: [ElementPlus] } })
+    await flushPromises()
+
+    const file = new File(['new content'], '资料.txt', { type: 'text/plain' })
+    const input = wrapper.get<HTMLInputElement>('[data-test="file-input"]')
+    Object.defineProperty(input.element, 'files', { value: [file] })
+    Object.defineProperty(input.element, 'value', { value: file.name, writable: true })
+    await input.trigger('change')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('替换上传失败')
+    expect(input.element.value).toBe('')
+
+    input.element.value = file.name
+    await input.trigger('change')
+    await flushPromises()
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(uploadFile).toHaveBeenCalledTimes(2)
+    expect(updateMyResource).toHaveBeenCalledWith(20001, expect.objectContaining({ revision: 3, fileId: 30002 }))
+  })
 })

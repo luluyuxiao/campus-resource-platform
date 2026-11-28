@@ -21,3 +21,9 @@
 独立架构审查覆盖基线、第一阶段实现和修订。审查促使预览改为 Canvas、会话监听改为原始标识、限制旧版下架兼容范围、编辑路由按资料挂载，以及将生产 PDF Worker 输出为已映射 JavaScript MIME 的扩展名。后端事务与 ACL 使用隔离数据验证，Nginx 采用本机配置副本。验证 PDF 覆盖两页文字与中文 CMap，其他文件格式提供下载。
 
 上线步骤和回滚条件见数据库变更文档。第二至第四阶段保留在路线图中，本次只采集功能和一致性证据。 [数据库变更](../database/database-change-log.md) · [阶段路线](../project-improvement/05-platform-evolution-roadmap.md)
+
+## 修改与删除交互复验
+
+- 前端新增两条回归，覆盖替换上传失败后重选同一文件，以及删除刷新完成后旧响应晚到。两例均先失败再通过。`NODE_OPTIONS=--no-experimental-webstorage npm run test:unit` 通过 33 个文件、105 项测试，`npm run build` 通过。
+- 使用隔离 MySQL、Redis、Spring Boot 和 Vite，浏览器以合成账号在「我的上传」修改标题并提交审核，然后确认删除。列表显示新标题与「已删除」，操作入口消失。数据库记录为 `status=4`、`revision=2`，原附件字节保持原样。
+- 非所有者请求编辑表单、修改或删除该测试资料均返回 `40401`。独立复审核对了现有所有者、状态和版本约束，确认旧列表请求不会覆盖最新数据、错误或加载状态。

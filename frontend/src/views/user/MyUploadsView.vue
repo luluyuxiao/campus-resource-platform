@@ -15,6 +15,7 @@ const selectedStatus = ref<number | undefined>()
 const loading = ref(false)
 const errorMessage = ref('')
 const deletingResourceId = ref<number | null>(null)
+let latestListRequest = 0
 const result = ref<PageResult<MyResourceItem>>({
   records: [],
   pageNo: 1,
@@ -44,24 +45,32 @@ async function ensureLogin(): Promise<boolean> {
 }
 
 /** 只传递接口文档已声明的状态和分页参数。 */
-async function loadMyUploads() {
-  if (!await ensureLogin()) {
-    return
+async function loadMyUploads(): Promise<boolean> {
+  const requestId = ++latestListRequest
+  if (!(await ensureLogin()) || requestId !== latestListRequest) {
+    return false
   }
 
   loading.value = true
   errorMessage.value = ''
 
   try {
-    result.value = await getMyResources({
+    const page = await getMyResources({
       status: selectedStatus.value,
       pageNo: result.value.pageNo,
       pageSize: result.value.pageSize,
     })
+    if (requestId !== latestListRequest) return false
+
+    result.value = page
+    return true
   } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : '我的上传加载失败'
+    if (requestId === latestListRequest) {
+      errorMessage.value = error instanceof Error ? error.message : '我的上传加载失败'
+    }
+    return false
   } finally {
-    loading.value = false
+    if (requestId === latestListRequest) loading.value = false
   }
 }
 
@@ -108,8 +117,8 @@ async function confirmDelete(item: MyResourceItem) {
     }
     await deleteMyResource(item.resourceId, item.revision)
     ElMessage.success('资料已删除')
-    await loadMyUploads()
-    if (result.value.records.length === 0 && result.value.pageNo > 1) {
+    const refreshed = await loadMyUploads()
+    if (refreshed && result.value.records.length === 0 && result.value.pageNo > 1) {
       result.value.pageNo -= 1
       await loadMyUploads()
     }
@@ -157,13 +166,13 @@ onMounted(() => {
         <el-table-column label="创建时间" min-width="170">
           <template #default="scope">{{ formatDateTime(scope.row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="190">
+        <el-table-column label="操作" width="220">
           <template #default="scope">
             <el-space>
               <RouterLink v-if="[0, 1, 2].includes(scope.row.status)" :to="{ name: 'edit-my-resource', params: { resourceId: scope.row.resourceId } }">
-                {{ scope.row.status === 2 ? '修改并重提' : '编辑' }}
+                {{ scope.row.status === 2 ? '修改并重提' : '修改资料' }}
               </RouterLink>
-              <el-button v-if="scope.row.status !== 4" text type="danger" :data-test="`delete-upload-${scope.row.resourceId}`" :loading="deletingResourceId === scope.row.resourceId" @click="confirmDelete(scope.row)">删除</el-button>
+              <el-button v-if="scope.row.status !== 4" text type="danger" :data-test="`delete-upload-${scope.row.resourceId}`" :loading="deletingResourceId === scope.row.resourceId" @click="confirmDelete(scope.row)">删除资料</el-button>
             </el-space>
           </template>
         </el-table-column>
