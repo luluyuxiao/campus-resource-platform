@@ -1,5 +1,7 @@
 # 私有 MinIO 与存量本地文件
 
+已授权的用户可沿用 MD5 预检。完整上传后的跨账号去重会流式核对候选文件与本次文件的字节。授权事务锁定仍然可用的文件行，新增用户文件授权才增加计数。`ref_count` 含有历史累计值，资料逻辑删除或替换仍保留可复用授权和历史引用。 [去重验收](TEST_REPORT.md#上传去重与授权幂等)
+
 ## 请求与数据
 
 文件上传、预检、资料审核和下载沿用已有页面及 API。`FileServiceImpl` 校验内容、计算 MD5、按 `(file_md5, file_size)` 查去重，再通过 `FileStorageServiceImpl` 写本地或 MinIO。若写入 MinIO，`file_info.storage_type=2`，`storage_path` 保存随机对象 Key。既有 `storage_type=1` 的绝对路径继续读取。本切片沿用现有表和唯一键。只有持有文件引用权的用户才可在预检拿到 ID，首次复用其他人的文件仍需真实上传并由服务端校验内容。

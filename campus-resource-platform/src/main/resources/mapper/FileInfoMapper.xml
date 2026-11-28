@@ -120,11 +120,18 @@
         </trim>
     </insert>
 
-    <!-- 秒传命中对引用次数原子自增，避免读改写并发问题。 -->
+    <select id="selectNormalByIdForUpdate" resultMap="FileInfoResultMap">
+        SELECT <include refid="BaseColumnList"/>
+        FROM file_info
+        WHERE id = #{id} AND status = 1
+        FOR UPDATE
+    </select>
+
+    <!-- 新授权只增加一次去重引用。 -->
     <update id="increaseRefCount">
         UPDATE file_info
         SET ref_count = ref_count + 1
-        WHERE id = #{id}
+        WHERE id = #{id} AND status = 1
     </update>
 
     <select id="selectNormalLocalAfterId" resultMap="FileInfoResultMap">

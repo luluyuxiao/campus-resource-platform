@@ -14,6 +14,9 @@ public interface FileInfoMapper {
      */
     FileInfo selectNormalById(@Param("id") Long id);
 
+    /** 在授权事务内锁定正常文件。 */
+    FileInfo selectNormalByIdForUpdate(@Param("id") Long id);
+
     /** 预检只返回当前用户已获授权的正常文件。 */
     FileInfo selectAuthorizedNormalById(@Param("id") Long id, @Param("userId") Long userId);
 
@@ -28,7 +31,7 @@ public interface FileInfoMapper {
     int insert(FileInfo fileInfo);
 
     /**
-     * 秒传命中时对已存在文件的引用次数加一。
+     * 增加一条新的文件授权引用。
      */
     int increaseRefCount(@Param("id") Long id);
 

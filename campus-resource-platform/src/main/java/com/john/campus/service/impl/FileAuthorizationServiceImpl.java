@@ -1,6 +1,8 @@
 package com.john.campus.service.impl;
 
+import com.john.campus.common.ErrorCode;
 import com.john.campus.entity.FileInfo;
+import com.john.campus.exception.BusinessException;
 import com.john.campus.mapper.FileInfoMapper;
 import com.john.campus.mapper.UserFileAuthorizationMapper;
 import com.john.campus.service.FileAuthorizationService;
@@ -38,8 +40,13 @@ public class FileAuthorizationServiceImpl implements FileAuthorizationService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void authorizeExistingFile(Long fileId, Long userId) {
-        fileInfoMapper.increaseRefCount(fileId);
-        authorizationMapper.insertIgnore(userId, fileId, SOURCE_CONTENT_DEDUP);
+        if (fileInfoMapper.selectNormalByIdForUpdate(fileId) == null) {
+            throw new BusinessException(ErrorCode.FILE_TEMPORARILY_UNAVAILABLE);
+        }
+        if (authorizationMapper.insertIgnore(userId, fileId, SOURCE_CONTENT_DEDUP) == 1
+                && fileInfoMapper.increaseRefCount(fileId) != 1) {
+            throw new IllegalStateException("Could not count the new file authorization");
+        }
     }
 
 }

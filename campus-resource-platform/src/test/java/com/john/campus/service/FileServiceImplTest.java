@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -21,6 +22,7 @@ import com.john.campus.mapper.FileInfoMapper;
 import com.john.campus.service.impl.FileServiceImpl;
 import com.john.campus.vo.FileCheckVO;
 import com.john.campus.vo.FileUploadVO;
+import java.io.ByteArrayInputStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -148,6 +150,7 @@ class FileServiceImplTest {
         stubValidatedPdf(upload);
         when(fileStorageService.calculateMd5(upload)).thenReturn(MD5);
         when(fileInfoMapper.selectByMd5AndSize(MD5, SIZE)).thenReturn(existing);
+        stubStoredBytes(existing, new byte[]{1, 2, 3, 4});
 
         FileUploadVO result = fileService.upload(upload);
 
@@ -155,6 +158,23 @@ class FileServiceImplTest {
         assertThat(result.secondUpload()).isTrue();
         verify(fileAuthorizationService).authorizeExistingFile(FILE_ID, USER_ID);
         verify(fileMd5CacheService).putFound(MD5, SIZE, FILE_ID);
+    }
+
+    @Test
+    void equalMd5AndSizeWithDifferentBytesMustNotGrantFileAuthorization() {
+        MockMultipartFile upload = uploadFile();
+        FileInfo existing = existingFile();
+        when(fileStorageService.resolveExtension("same.pdf")).thenReturn("pdf");
+        stubValidatedPdf(upload);
+        when(fileStorageService.calculateMd5(upload)).thenReturn(MD5);
+        when(fileInfoMapper.selectByMd5AndSize(MD5, SIZE)).thenReturn(existing);
+        lenient().when(fileStorageService.loadAsResource(existing)).thenReturn(
+                new FileStorageService.FileResource(new ByteArrayInputStream(new byte[]{1, 2, 3, 9}), SIZE));
+
+        assertThatThrownBy(() -> fileService.upload(upload)).isInstanceOf(BusinessException.class)
+                .extracting("code").isEqualTo(ErrorCode.DATA_DUPLICATE.getCode());
+        verifyNoInteractions(fileAuthorizationService, fileMd5CacheService);
+        verify(fileStorageService, never()).delete(any());
     }
 
     @Test
@@ -191,11 +211,13 @@ class FileServiceImplTest {
     @Test
     void existingFileAuthorizationFailureShouldPropagateWithoutWritingPositiveCache() {
         MockMultipartFile upload = uploadFile();
+        FileInfo existing = existingFile();
         RuntimeException authorizationFailure = new RuntimeException("authorization transaction failed");
         when(fileStorageService.resolveExtension("same.pdf")).thenReturn("pdf");
         stubValidatedPdf(upload);
         when(fileStorageService.calculateMd5(upload)).thenReturn(MD5);
-        when(fileInfoMapper.selectByMd5AndSize(MD5, SIZE)).thenReturn(existingFile());
+        when(fileInfoMapper.selectByMd5AndSize(MD5, SIZE)).thenReturn(existing);
+        stubStoredBytes(existing, new byte[]{1, 2, 3, 4});
         doThrow(authorizationFailure)
                 .when(fileAuthorizationService).authorizeExistingFile(FILE_ID, USER_ID);
 
@@ -226,7 +248,9 @@ class FileServiceImplTest {
     void duplicateKeyFallbackSuccessShouldAuthorizeConcurrentFileAndWritePositiveCache() {
         MockMultipartFile upload = uploadFile();
         FileStorageService.StoredFile stored = stubNewFileUpload(upload);
-        when(fileInfoMapper.selectByMd5AndSize(MD5, SIZE)).thenReturn(null, existingFile());
+        FileInfo winner = existingFile();
+        when(fileInfoMapper.selectByMd5AndSize(MD5, SIZE)).thenReturn(null, winner);
+        stubStoredBytes(winner, new byte[]{1, 2, 3, 4});
         doThrow(new DuplicateKeyException("concurrent insert"))
                 .when(fileAuthorizationService).createAuthorizedFile(any(FileInfo.class), eq(USER_ID));
 
@@ -237,6 +261,25 @@ class FileServiceImplTest {
         verify(fileStorageService).delete(stored);
         verify(fileAuthorizationService).authorizeExistingFile(FILE_ID, USER_ID);
         verify(fileMd5CacheService).putFound(MD5, SIZE, FILE_ID);
+    }
+
+    @Test
+    void duplicateKeyFallbackDoesNotGrantMismatchedFileOrDeleteWinner() {
+        MockMultipartFile upload = uploadFile();
+        FileStorageService.StoredFile stored = stubNewFileUpload(upload);
+        FileInfo winner = existingFile();
+        winner.setStorageType(FileInfo.STORAGE_TYPE_MINIO);
+        winner.setStoragePath("a".repeat(32) + ".pdf");
+        when(fileInfoMapper.selectByMd5AndSize(MD5, SIZE)).thenReturn(null, winner);
+        stubStoredBytes(winner, new byte[]{1, 2, 3, 5});
+        doThrow(new DuplicateKeyException("concurrent insert"))
+                .when(fileAuthorizationService).createAuthorizedFile(any(FileInfo.class), eq(USER_ID));
+
+        assertThatThrownBy(() -> fileService.upload(upload)).isInstanceOf(BusinessException.class)
+                .extracting("code").isEqualTo(ErrorCode.DATA_DUPLICATE.getCode());
+        verify(fileStorageService).delete(stored);
+        verify(fileAuthorizationService, never()).authorizeExistingFile(anyLong(), anyLong());
+        verifyNoInteractions(fileMd5CacheService);
     }
 
     @Test
@@ -270,6 +313,11 @@ class FileServiceImplTest {
     private void stubValidatedPdf(MockMultipartFile upload) {
         when(fileContentValidator.validate(upload, "pdf"))
                 .thenReturn(new FileContentValidator.ValidatedFileType("application/pdf"));
+    }
+
+    private void stubStoredBytes(FileInfo record, byte[] bytes) {
+        when(fileStorageService.loadAsResource(record)).thenReturn(
+                new FileStorageService.FileResource(new ByteArrayInputStream(bytes), bytes.length));
     }
 
     private MockMultipartFile uploadFile() {

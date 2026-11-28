@@ -13,7 +13,10 @@ import com.john.campus.service.FileService;
 import com.john.campus.service.FileStorageService;
 import com.john.campus.vo.FileCheckVO;
 import com.john.campus.vo.FileUploadVO;
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Paths;
+import java.util.Arrays;
 import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -92,17 +95,17 @@ public class FileServiceImpl implements FileService {
         String fileMd5 = fileStorageService.calculateMd5(file);
         long fileSize = file.getSize();
 
-        // 去重以数据库唯一索引为准（需完整记录组装 VO）；命中则秒传，不重复落盘。
+        // MD5 和大小用于定位候选。跨用户复用对象前核对实际内容。
         FileInfo existing = fileInfoMapper.selectByMd5AndSize(fileMd5, fileSize);
         if (existing != null) {
-            return secondUpload(existing);
+            return secondUpload(file, existing);
         }
 
         // 未命中：先写物理文件，再提交元数据与引用授权。
         Long uploaderId = UserContextHolder.getRequiredUserId();
         FileStorageService.StoredFile stored = fileStorageService.store(file, fileExt);
         FileInfo fileInfo = buildFileInfo(file, fileMd5, fileSize, fileExt, validatedType.mimeType(), stored, uploaderId);
-        return persistOrFallback(fileInfo, stored, fileMd5, fileSize);
+        return persistOrFallback(file, fileInfo, stored, fileMd5, fileSize);
     }
 
     /**
@@ -139,7 +142,7 @@ public class FileServiceImpl implements FileService {
      * 插入新文件并发布缓存。提交结果不明时保留物理文件供事后核对。
      */
     private FileUploadVO persistOrFallback(
-            FileInfo fileInfo, FileStorageService.StoredFile stored, String fileMd5, Long fileSize) {
+            MultipartFile uploaded, FileInfo fileInfo, FileStorageService.StoredFile stored, String fileMd5, Long fileSize) {
         try {
             fileAuthorizationService.createAuthorizedFile(fileInfo, fileInfo.getUploaderId());
         } catch (DuplicateKeyException ex) {
@@ -153,7 +156,7 @@ public class FileServiceImpl implements FileService {
                     || !Objects.equals(concurrent.getStoragePath(), stored.storagePath())) {
                 cleanupUnusedUpload(stored);
             }
-            return secondUpload(concurrent);
+            return secondUpload(uploaded, concurrent);
         } catch (RuntimeException ex) {
             log.warn("文件登记未获确认，保留文件供核对: storageType={}, file={}",
                     stored.storageType(), stored.storedName());
@@ -172,19 +175,42 @@ public class FileServiceImpl implements FileService {
     }
 
     /**
-     * 秒传：命中既有文件时引用次数原子自增，并回填缓存，返回该文件。
+     * 已验证内容一致时授予引用权，并在授权提交后回填缓存。
      */
-    private FileUploadVO secondUpload(FileInfo fileInfo) {
+    private FileUploadVO secondUpload(MultipartFile uploaded, FileInfo fileInfo) {
         if (!fileInfo.isNormal()) {
             throw new BusinessException(ErrorCode.FILE_TEMPORARILY_UNAVAILABLE, "文件暂不可用");
         }
         fileAvailabilityService.requireAvailable(fileInfo);
-        // 只有真实文件上传并经服务端计算内容哈希后，才为当前用户建立授权。
+        requireSameContent(uploaded, fileInfo);
         fileAuthorizationService.authorizeExistingFile(
                 fileInfo.getId(), UserContextHolder.getRequiredUserId());
         // 授权事务成功后才写缓存；Redis 失败不影响已经提交的数据库正确性。
         fileMd5CacheService.putFound(fileInfo.getFileMd5(), fileInfo.getFileSize(), fileInfo.getId());
         return toUploadVO(fileInfo, true);
+    }
+
+    private void requireSameContent(MultipartFile uploaded, FileInfo candidate) {
+        FileStorageService.FileResource actual = fileStorageService.loadAsResource(candidate);
+        try (InputStream stored = actual.inputStream(); InputStream incoming = uploaded.getInputStream()) {
+            long remaining = uploaded.getSize();
+            if (actual.contentLength() != remaining) throw new IOException("Unexpected stored length");
+            byte[] left = new byte[64 * 1024];
+            byte[] right = new byte[left.length];
+            boolean equal = true;
+            while (remaining > 0) {
+                int size = (int) Math.min(remaining, left.length);
+                if (stored.readNBytes(left, 0, size) != size || incoming.readNBytes(right, 0, size) != size) {
+                    throw new IOException("Incomplete file content");
+                }
+                equal &= Arrays.equals(left, 0, size, right, 0, size);
+                remaining -= size;
+            }
+            if (stored.read() != -1 || incoming.read() != -1) throw new IOException("Unexpected trailing content");
+            if (!equal) throw new BusinessException(ErrorCode.DATA_DUPLICATE, "文件摘要冲突，无法复用已有文件");
+        } catch (IOException ex) {
+            throw new BusinessException(ErrorCode.FILE_TEMPORARILY_UNAVAILABLE, "暂时无法校验文件内容");
+        }
     }
 
     /**
