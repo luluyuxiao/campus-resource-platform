@@ -34,3 +34,5 @@
 ## Phase 2 对象存储首轮复审
 
 审查指出初选 SDK 存在官方已披露的高危漏洞，交付版本改用 MinIO Java `9.0.4`，匹配 OkHttp JVM 及 Kotlin 运行时后重跑构建和真实服务。读取以数据库存储类型为准，发生不确定提交时保留对象。桶策略和实际身份通过 6 MiB 上传验证，已有本地任务继续过滤为本地文件。 [官方安全公告](https://github.com/minio/minio-java/security/advisories/GHSA-h7rh-xfpj-hpcm) · [真实服务验收](TEST_REPORT.md#phase-2-私有对象存储兼容读写)
+
+服务端安全复核将测试用的社区版本限定为隔离用途。部署文档明确生产制品需独立验证；该限制和 Java SDK 版本分别检查。 [部署安全边界](OBJECT_STORAGE.md#启用与复验)

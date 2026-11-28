@@ -10,10 +10,10 @@
 
 ## 启用与复验
 
-1. 准备固定版本的 MinIO 原生制品或私有镜像。社区发行从源码构建。Compose 可用本地构建并锁定的 `CAMPUSHUB_MINIO_IMAGE`，单独启动 `minio` 服务，绑定本机 `19000`。 [MinIO 源码分发说明](https://github.com/minio/minio#source-only-distribution) · [Compose 配置](../../deploy/docker-compose.minio.yml)
+1. 准备经修复且受支持的 MinIO 服务端，或可核查安全补丁的构建。Compose 可用固定的 `CAMPUSHUB_MINIO_IMAGE` 启动 `minio` 服务，绑定本机 `19000`。项目兼容性测试使用的社区标签 `RELEASE.2025-10-15T17-29-55Z` 受官方高危公告影响，限定在 loopback 与合成数据测试。 [官方安全公告一](https://github.com/minio/minio/security/advisories/GHSA-hv4r-mvr4-25vw) · [官方安全公告二](https://github.com/minio/minio/security/advisories/GHSA-9c4q-hq6p-c237) · [Compose 配置](../../deploy/docker-compose.minio.yml)
 2. 管理账号创建 `campushub-documents` 桶并保持匿名访问禁止。为应用创建单独身份，套用只允许该桶和对象操作的策略。若改桶名，同时修改策略 ARN。应用账号需支持 SDK 的区域查询、对象读写和失败时中止内部 multipart。 [桶级应用策略](../../deploy/minio/app-policy.json)
 3. 通过本地环境或部署 Secret 设置 `APP_MINIO_ENABLED=true`、`APP_MINIO_ENDPOINT`、`APP_MINIO_BUCKET`、`APP_MINIO_ACCESS_KEY`、`APP_MINIO_SECRET_KEY`。本机后端可使用 `http://127.0.0.1:19000`，同一 Compose 私网中可使用 `http://minio:9000`。对象存储可访问性用应用身份实测，现有 readiness 仍探测本地存储。
-4. 验证私有桶、上传和审核下载后再设置 `APP_MINIO_WRITE_ENABLED=true`。前端可按原流程上传、提交审核和下载。可用下方命令启动合并配置中的对象服务。
+4. 先用应用身份核对桶的私有性及对象读、写、删除，再在隔离验证环境或维护窗口设置 `APP_MINIO_WRITE_ENABLED=true`，通过现有页面走完上传、审核和下载。可用下方命令启动合并配置中的对象服务。
 
 ```bash
 docker compose --env-file deploy/.env \
