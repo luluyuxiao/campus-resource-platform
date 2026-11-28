@@ -1,0 +1,20 @@
+services:
+  minio:
+    image: ${CAMPUSHUB_MINIO_IMAGE:?configure a pinned MinIO image}
+    command: ["server", "/data", "--address", ":9000"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?configure MinIO bootstrap user}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?configure MinIO bootstrap password}
+    ports:
+      - "127.0.0.1:${MINIO_HOST_PORT:-19000}:9000"
+    volumes:
+      - minio-data:/data
+    networks:
+      - application
+
+networks:
+  application:
+    driver: bridge
+
+volumes:
+  minio-data:

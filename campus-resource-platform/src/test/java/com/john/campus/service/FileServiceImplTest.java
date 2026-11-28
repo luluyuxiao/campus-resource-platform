@@ -75,27 +75,29 @@ class FileServiceImplTest {
     }
 
     @Test
-    void foundCacheShouldNotRevealFileIdToUnauthorizedUserOrQueryFileInfo() {
+    void foundCacheShouldNotRevealFileIdToUnauthorizedUserOrAccessStorage() {
         when(fileMd5CacheService.get(MD5, SIZE)).thenReturn(FileMd5CacheService.LookupResult.found(FILE_ID));
-        when(fileAuthorizationService.isAuthorized(USER_ID, FILE_ID)).thenReturn(false);
+        when(fileInfoMapper.selectAuthorizedNormalById(FILE_ID, USER_ID)).thenReturn(null);
 
         FileCheckVO result = fileService.checkByMd5AndSize(MD5, SIZE);
 
         assertThat(result.secondUpload()).isFalse();
         assertThat(result.fileId()).isNull();
-        verifyNoInteractions(fileInfoMapper);
+        verifyNoInteractions(fileAvailabilityService);
     }
 
     @Test
-    void foundCacheShouldReturnFileIdToAuthorizedUserWithoutQueryingFileInfo() {
+    void foundCacheShouldCheckAuthorizedFileAvailability() {
+        FileInfo existing = existingFile();
+        existing.setStorageType(FileInfo.STORAGE_TYPE_MINIO);
         when(fileMd5CacheService.get(MD5, SIZE)).thenReturn(FileMd5CacheService.LookupResult.found(FILE_ID));
-        when(fileAuthorizationService.isAuthorized(USER_ID, FILE_ID)).thenReturn(true);
+        when(fileInfoMapper.selectAuthorizedNormalById(FILE_ID, USER_ID)).thenReturn(existing);
 
         FileCheckVO result = fileService.checkByMd5AndSize(MD5, SIZE);
 
         assertThat(result.secondUpload()).isTrue();
         assertThat(result.fileId()).isEqualTo(FILE_ID);
-        verifyNoInteractions(fileInfoMapper);
+        verify(fileAvailabilityService).requireAvailable(existing);
     }
 
     @Test
@@ -127,14 +129,14 @@ class FileServiceImplTest {
         FileInfo existing = existingFile();
         when(fileMd5CacheService.get(MD5, SIZE)).thenReturn(FileMd5CacheService.LookupResult.absent());
         when(fileInfoMapper.selectByMd5AndSize(MD5, SIZE)).thenReturn(existing);
-        when(fileAuthorizationService.isAuthorized(USER_ID, FILE_ID)).thenReturn(false);
+        when(fileInfoMapper.selectAuthorizedNormalById(FILE_ID, USER_ID)).thenReturn(null);
 
         FileCheckVO result = fileService.checkByMd5AndSize(MD5, SIZE);
 
         assertThat(result.secondUpload()).isFalse();
         assertThat(result.fileId()).isNull();
         verify(fileMd5CacheService).putFound(MD5, SIZE, FILE_ID);
-        verify(fileAuthorizationService).isAuthorized(USER_ID, FILE_ID);
+        verify(fileInfoMapper).selectAuthorizedNormalById(FILE_ID, USER_ID);
         verify(fileMd5CacheService, never()).putNotFound(MD5, SIZE);
     }
 
@@ -204,7 +206,7 @@ class FileServiceImplTest {
     }
 
     @Test
-    void newFileTransactionFailureShouldDeleteStoredFileWithoutWritingPositiveCache() {
+    void uncertainTransactionShouldPreserveStoredFileWithoutWritingPositiveCache() {
         MockMultipartFile upload = uploadFile();
         FileStorageService.StoredFile stored = stubNewFileUpload(upload);
         RuntimeException transactionFailure = new RuntimeException("create transaction failed");
@@ -213,7 +215,7 @@ class FileServiceImplTest {
 
         assertThatThrownBy(() -> fileService.upload(upload)).isSameAs(transactionFailure);
 
-        verify(fileStorageService).delete(stored.storagePath());
+        verify(fileStorageService, never()).delete(stored);
         verify(fileMd5CacheService, never()).putFound(anyString(), anyLong(), any());
         ArgumentCaptor<FileInfo> fileInfoCaptor = ArgumentCaptor.forClass(FileInfo.class);
         verify(fileAuthorizationService).createAuthorizedFile(fileInfoCaptor.capture(), eq(USER_ID));
@@ -232,18 +234,37 @@ class FileServiceImplTest {
 
         assertThat(result.fileId()).isEqualTo(FILE_ID);
         assertThat(result.secondUpload()).isTrue();
-        verify(fileStorageService).delete(stored.storagePath());
+        verify(fileStorageService).delete(stored);
         verify(fileAuthorizationService).authorizeExistingFile(FILE_ID, USER_ID);
         verify(fileMd5CacheService).putFound(MD5, SIZE, FILE_ID);
     }
 
+    @Test
+    void minioUploadShouldPersistObjectTypeAndKey() {
+        MockMultipartFile upload = uploadFile();
+        String key = "a".repeat(32) + ".pdf";
+        stubNewFileUpload(upload, new FileStorageService.StoredFile(key, key, FileInfo.STORAGE_TYPE_MINIO));
+
+        assertThat(fileService.upload(upload).secondUpload()).isFalse();
+
+        ArgumentCaptor<FileInfo> inserted = ArgumentCaptor.forClass(FileInfo.class);
+        verify(fileAuthorizationService).createAuthorizedFile(inserted.capture(), eq(USER_ID));
+        assertThat(inserted.getValue().getStorageType()).isEqualTo(FileInfo.STORAGE_TYPE_MINIO);
+        assertThat(inserted.getValue().getStoragePath()).isEqualTo(key);
+    }
+
     private FileStorageService.StoredFile stubNewFileUpload(MockMultipartFile upload) {
-        FileStorageService.StoredFile stored = new FileStorageService.StoredFile("stored.pdf", "uploads/stored.pdf");
+        FileStorageService.StoredFile stored = new FileStorageService.StoredFile(
+                "stored.pdf", "uploads/stored.pdf", FileInfo.STORAGE_TYPE_LOCAL);
+        stubNewFileUpload(upload, stored);
+        return stored;
+    }
+
+    private void stubNewFileUpload(MockMultipartFile upload, FileStorageService.StoredFile stored) {
         when(fileStorageService.resolveExtension("same.pdf")).thenReturn("pdf");
         stubValidatedPdf(upload);
         when(fileStorageService.calculateMd5(upload)).thenReturn(MD5);
         when(fileStorageService.store(upload, "pdf")).thenReturn(stored);
-        return stored;
     }
 
     private void stubValidatedPdf(MockMultipartFile upload) {

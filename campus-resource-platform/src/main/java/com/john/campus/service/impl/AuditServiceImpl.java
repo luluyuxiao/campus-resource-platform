@@ -307,7 +307,7 @@ public class AuditServiceImpl implements AuditService {
 
         fileAvailabilityService.requireAvailable(fileInfo);
 
-        FileStorageService.FileResource fileResource = fileStorageService.loadAsResource(fileInfo.getStoragePath());
+        FileStorageService.FileResource fileResource = fileStorageService.loadAsResource(fileInfo);
         return new ReviewFileInfo(
                 fileResource.inputStream(),
                 fileInfo.getOriginalName(),

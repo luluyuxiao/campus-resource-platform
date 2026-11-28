@@ -151,7 +151,7 @@ class AuditServiceImplTest {
         fileInfo.setStoragePath("C:/uploads/review.pdf");
         when(resourceMapper.selectById(100L)).thenReturn(pendingResource);
         when(fileInfoMapper.selectNormalById(200L)).thenReturn(fileInfo);
-        when(fileStorageService.loadAsResource("C:/uploads/review.pdf"))
+        when(fileStorageService.loadAsResource(fileInfo))
                 .thenReturn(new FileStorageService.FileResource(new ByteArrayInputStream(new byte[]{1, 2}), 2));
 
         AuditService.ReviewFileInfo result = auditService.loadReviewFile(100L, null);
@@ -159,6 +159,6 @@ class AuditServiceImplTest {
         org.junit.jupiter.api.Assertions.assertEquals("review.pdf", result.originalName());
         org.junit.jupiter.api.Assertions.assertEquals("pdf", result.fileExt());
         org.junit.jupiter.api.Assertions.assertEquals(2, result.contentLength());
-        verify(fileStorageService).loadAsResource("C:/uploads/review.pdf");
+        verify(fileStorageService).loadAsResource(fileInfo);
     }
 }

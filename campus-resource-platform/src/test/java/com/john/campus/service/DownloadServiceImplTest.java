@@ -187,13 +187,13 @@ class DownloadServiceImplTest {
         fileInfo.setOriginalName("test.pdf");
         fileInfo.setMimeType("application/pdf");
         when(fileInfoMapper.selectNormalById(200L)).thenReturn(fileInfo);
-        when(fileStorageService.loadAsResource("C:/uploads/test.pdf"))
+        when(fileStorageService.loadAsResource(fileInfo))
                 .thenReturn(new FileStorageService.FileResource(new ByteArrayInputStream(new byte[]{1}), 1));
 
         DownloadService.DownloadFileInfo result = downloadService.loadFile(300L, ticket);
 
         assertThat(result.contentLength()).isEqualTo(1L);
-        verify(fileStorageService).loadAsResource("C:/uploads/test.pdf");
+        verify(fileStorageService).loadAsResource(fileInfo);
     }
 
     @Test
@@ -208,7 +208,7 @@ class DownloadServiceImplTest {
                 .isEqualTo(ErrorCode.RESOURCE_STATUS_INVALID.getCode());
 
         verify(fileAvailabilityService).requireAvailable(any(FileInfo.class));
-        verify(fileStorageService, never()).loadAsResource(anyString());
+        verify(fileStorageService, never()).loadAsResource(any(FileInfo.class));
     }
 
     @Test
@@ -223,7 +223,7 @@ class DownloadServiceImplTest {
                 .extracting("code")
                 .isEqualTo(ErrorCode.RESOURCE_STATUS_INVALID.getCode());
 
-        verify(fileStorageService, never()).loadAsResource(anyString());
+        verify(fileStorageService, never()).loadAsResource(any(FileInfo.class));
     }
 
     private Resource approvedResource() {

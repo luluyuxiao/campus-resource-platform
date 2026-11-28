@@ -42,8 +42,4 @@ public class FileAuthorizationServiceImpl implements FileAuthorizationService {
         authorizationMapper.insertIgnore(userId, fileId, SOURCE_CONTENT_DEDUP);
     }
 
-    @Override
-    public boolean isAuthorized(Long userId, Long fileId) {
-        return authorizationMapper.exists(userId, fileId);
-    }
 }

@@ -1,5 +1,9 @@
 # 当前项目状态
 
+## CampusHub Phase 2 对象存储兼容读写（2026-11-28）
+
+- 私有 MinIO 与本地文件按存储类型共存。独立验收覆盖 6 MiB 受限账号上传、权限、停机隔离和切回写入。后端 281 项通过。 [配置](campushub/OBJECT_STORAGE.md) · [测试](campushub/TEST_REPORT.md#phase-2-私有对象存储兼容读写)
+
 ## CampusHub Phase 1 管理员权限时效（2026-11-28）
 
 - 审核与手动重建总榜的七个入口同时校验令牌的原始管理员角色和 MySQL 当前角色、账号状态。隔离环境真实令牌在降权和禁用后共 14 次均被拒绝，后端 276 项回归通过。 [验收](campushub/TEST_REPORT.md#phase-1-管理员权限时效)

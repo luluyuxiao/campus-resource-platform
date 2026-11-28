@@ -1,5 +1,9 @@
 # 分支交接记录
 
+## 2026-11-28 CampusHub Phase 2 对象存储
+
+- `codex/campushub-phase2` 接续 `1ed2b99`。保留现有文件记录与表结构，默认本地写，私有 MinIO 可单独启用读写和回退写入。`mvn clean verify` 281 项通过，真实 MinIO、MySQL 与 Redis 完成本地及对象双路径演练。 [启用与回退](campushub/OBJECT_STORAGE.md)
+
 ## 2026-11-28 CampusHub Phase 1 管理员权限时效
 
 - 在 `codex/campushub-phase1` 接续 `f593098`。`AdminAuthorization` 与 `UserMapper` 负责当前角色和状态复核，现有用户表与令牌格式兼容。隔离环境全量 `mvn clean verify` 276 项通过，七个后台入口分别验证降权、禁用和拒绝后的副作用。 [测试](campushub/TEST_REPORT.md#phase-1-管理员权限时效)

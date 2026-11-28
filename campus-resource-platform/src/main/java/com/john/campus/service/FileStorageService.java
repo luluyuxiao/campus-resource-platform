@@ -1,5 +1,6 @@
 package com.john.campus.service;
 
+import com.john.campus.entity.FileInfo;
 import org.springframework.web.multipart.MultipartFile;
 
 /**
@@ -19,28 +20,28 @@ public interface FileStorageService {
     String resolveExtension(String originalFilename);
 
     /**
-     * 将文件落盘到存储根目录，使用 UUID + 扩展名作为存储名，禁止使用原始文件名。
+     * 将文件写入配置的存储，使用 UUID + 扩展名作为存储名。
      */
     StoredFile store(MultipartFile file, String fileExt);
 
     /**
-     * 删除已落盘文件，供上传后入库失败时补偿清理，避免产生孤儿文件。
+     * 清理本次上传写入且确认未被引用的文件。
      */
-    void delete(String storagePath);
+    void delete(StoredFile stored);
 
     /**
-     * 按存储路径读取文件流，供下载模块返回文件二进制内容。
+     * 按文件记录中的存储类型和位置读取字节流。
      * 调用方负责在使用完毕后关闭 inputStream，避免文件句柄泄漏。
      *
-     * @param storagePath file_info.storage_path，必须指向存储根目录内的文件
+     * @param fileInfo 已完成业务权限校验的文件记录
      * @return 文件输入流及实际文件大小，文件不存在或路径非法时抛出业务异常
      */
-    FileResource loadAsResource(String storagePath);
+    FileResource loadAsResource(FileInfo fileInfo);
 
     /**
-     * 落盘结果：存储文件名与最终存储路径，供上层写入 file_info。
+     * 写入结果，用于持久化存储名、类型和位置。
      */
-    record StoredFile(String storedName, String storagePath) {
+    record StoredFile(String storedName, String storagePath, int storageType) {
     }
 
     /**

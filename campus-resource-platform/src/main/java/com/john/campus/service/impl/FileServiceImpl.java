@@ -14,17 +14,21 @@ import com.john.campus.service.FileStorageService;
 import com.john.campus.vo.FileCheckVO;
 import com.john.campus.vo.FileUploadVO;
 import java.nio.file.Paths;
+import java.util.Objects;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
 /**
- * 文件上传业务实现，编排校验、MD5 去重、秒传与落盘入库。
- * 关键约束：耗时文件 IO 一律放在数据库写操作之外，入库失败补偿删除已落盘文件。
+ * 文件上传业务实现。文件 IO 在数据库事务之外，明确由其他文件赢得去重竞争时清理本次写入。
  */
 @Service
 public class FileServiceImpl implements FileService {
+
+    private static final Logger log = LoggerFactory.getLogger(FileServiceImpl.class);
 
     /**
      * 业务侧文件大小上限，与 multipart 配置的 50MB 对齐，作为二次防御。
@@ -94,9 +98,10 @@ public class FileServiceImpl implements FileService {
             return secondUpload(existing);
         }
 
-        // 未命中：先落盘（耗时文件 IO，置于任何数据库写操作之外），再入库。
+        // 未命中：先写物理文件，再提交元数据与引用授权。
+        Long uploaderId = UserContextHolder.getRequiredUserId();
         FileStorageService.StoredFile stored = fileStorageService.store(file, fileExt);
-        FileInfo fileInfo = buildFileInfo(file, fileMd5, fileSize, fileExt, validatedType.mimeType(), stored);
+        FileInfo fileInfo = buildFileInfo(file, fileMd5, fileSize, fileExt, validatedType.mimeType(), stored, uploaderId);
         return persistOrFallback(fileInfo, stored, fileMd5, fileSize);
     }
 
@@ -131,28 +136,38 @@ public class FileServiceImpl implements FileService {
     }
 
     /**
-     * 插入新文件；并发命中唯一索引则转秒传，其他入库异常补偿删除已落盘文件。
+     * 插入新文件并发布缓存。提交结果不明时保留物理文件供事后核对。
      */
     private FileUploadVO persistOrFallback(
             FileInfo fileInfo, FileStorageService.StoredFile stored, String fileMd5, Long fileSize) {
         try {
-            // 单条 INSERT 自身即原子写入，无需跨文件 IO 的长事务。
             fileAuthorizationService.createAuthorizedFile(fileInfo, fileInfo.getUploaderId());
-            // 事务代理返回即表示文件与授权已提交，此时普通 SET 覆盖并发遗留的负缓存。
-            fileMd5CacheService.putFound(fileInfo.getFileMd5(), fileInfo.getFileSize(), fileInfo.getId());
-            return toUploadVO(fileInfo, false);
         } catch (DuplicateKeyException ex) {
-            // 并发下别的请求已入库相同文件：删除本次多余落盘，转为秒传。
-            fileStorageService.delete(stored.storagePath());
             FileInfo concurrent = fileInfoMapper.selectByMd5AndSize(fileMd5, fileSize);
             if (concurrent == null) {
+                log.warn("缺少唯一键冲突记录，保留文件供核对: storageType={}, file={}",
+                        stored.storageType(), stored.storedName());
                 throw new BusinessException(ErrorCode.DATA_DUPLICATE, "文件已存在");
+            }
+            if (!Objects.equals(concurrent.getStorageType(), stored.storageType())
+                    || !Objects.equals(concurrent.getStoragePath(), stored.storagePath())) {
+                cleanupUnusedUpload(stored);
             }
             return secondUpload(concurrent);
         } catch (RuntimeException ex) {
-            // 其他入库异常：补偿删除已落盘文件，避免产生孤儿文件。
-            fileStorageService.delete(stored.storagePath());
+            log.warn("文件登记未获确认，保留文件供核对: storageType={}, file={}",
+                    stored.storageType(), stored.storedName());
             throw ex;
+        }
+        fileMd5CacheService.putFound(fileMd5, fileSize, fileInfo.getId());
+        return toUploadVO(fileInfo, false);
+    }
+
+    private void cleanupUnusedUpload(FileStorageService.StoredFile stored) {
+        try {
+            fileStorageService.delete(stored);
+        } catch (RuntimeException ex) {
+            log.warn("清理去重竞争文件失败: storageType={}, file={}", stored.storageType(), stored.storedName());
         }
     }
 
@@ -160,6 +175,9 @@ public class FileServiceImpl implements FileService {
      * 秒传：命中既有文件时引用次数原子自增，并回填缓存，返回该文件。
      */
     private FileUploadVO secondUpload(FileInfo fileInfo) {
+        if (!fileInfo.isNormal()) {
+            throw new BusinessException(ErrorCode.FILE_TEMPORARILY_UNAVAILABLE, "文件暂不可用");
+        }
         fileAvailabilityService.requireAvailable(fileInfo);
         // 只有真实文件上传并经服务端计算内容哈希后，才为当前用户建立授权。
         fileAuthorizationService.authorizeExistingFile(
@@ -174,9 +192,11 @@ public class FileServiceImpl implements FileService {
      */
     private FileCheckVO authorizedCheckResult(Long fileId) {
         Long userId = UserContextHolder.getRequiredUserId();
-        if (!fileAuthorizationService.isAuthorized(userId, fileId)) {
+        FileInfo authorized = fileInfoMapper.selectAuthorizedNormalById(fileId, userId);
+        if (authorized == null) {
             return new FileCheckVO(false, null);
         }
+        fileAvailabilityService.requireAvailable(authorized);
         return new FileCheckVO(true, fileId);
     }
 
@@ -206,7 +226,8 @@ public class FileServiceImpl implements FileService {
             Long fileSize,
             String fileExt,
             String serverMimeType,
-            FileStorageService.StoredFile stored) {
+            FileStorageService.StoredFile stored,
+            Long uploaderId) {
         FileInfo fileInfo = new FileInfo();
         fileInfo.setFileMd5(fileMd5);
         fileInfo.setOriginalName(resolveOriginalName(file, stored.storedName()));
@@ -215,9 +236,9 @@ public class FileServiceImpl implements FileService {
         // 只保存服务端白名单映射出的 MIME，不能把客户端可伪造的 Content-Type 持久化。
         fileInfo.setMimeType(serverMimeType);
         fileInfo.setFileSize(fileSize);
-        fileInfo.setStorageType(FileInfo.STORAGE_TYPE_LOCAL);
+        fileInfo.setStorageType(stored.storageType());
         fileInfo.setStoragePath(stored.storagePath());
-        fileInfo.setUploaderId(UserContextHolder.getRequiredUserId());
+        fileInfo.setUploaderId(uploaderId);
         fileInfo.setRefCount(1);
         fileInfo.setStatus(FileInfo.STATUS_NORMAL);
         return fileInfo;

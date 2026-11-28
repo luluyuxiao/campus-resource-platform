@@ -16,17 +16,27 @@ import org.springframework.stereotype.Service;
 public class FileAvailabilityServiceImpl implements FileAvailabilityService {
 
     private final FileProtectionStorageService fileProtectionStorageService;
+    private final MinioObjectStorage minioObjectStorage;
     private final boolean protectionEnabled;
 
     public FileAvailabilityServiceImpl(
             FileProtectionStorageService fileProtectionStorageService,
+            MinioObjectStorage minioObjectStorage,
             @Value("${app.file-protection.enabled:false}") boolean protectionEnabled) {
         this.fileProtectionStorageService = fileProtectionStorageService;
+        this.minioObjectStorage = minioObjectStorage;
         this.protectionEnabled = protectionEnabled;
     }
 
     @Override
     public void requireAvailable(FileInfo fileInfo) {
+        if (Integer.valueOf(FileInfo.STORAGE_TYPE_MINIO).equals(fileInfo.getStorageType())) {
+            minioObjectStorage.requireAvailable(fileInfo);
+            return;
+        }
+        if (!Integer.valueOf(FileInfo.STORAGE_TYPE_LOCAL).equals(fileInfo.getStorageType())) {
+            throw new BusinessException(ErrorCode.FILE_TEMPORARILY_UNAVAILABLE, "文件存储类型不可用");
+        }
         if (!protectionEnabled) {
             return;
         }

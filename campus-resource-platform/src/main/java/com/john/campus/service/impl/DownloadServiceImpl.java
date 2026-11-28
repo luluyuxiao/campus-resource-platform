@@ -264,7 +264,7 @@ public class DownloadServiceImpl implements DownloadService {
         fileAvailabilityService.requireAvailable(fileInfo);
         consumeDownloadTicket(currentUser.userId(), downloadRecordId, downloadTicket, resource.getRevision());
 
-        FileStorageService.FileResource fileResource = fileStorageService.loadAsResource(fileInfo.getStoragePath());
+        FileStorageService.FileResource fileResource = fileStorageService.loadAsResource(fileInfo);
         return new DownloadFileInfo(
                 fileResource.inputStream(),
                 fileInfo.getOriginalName(),

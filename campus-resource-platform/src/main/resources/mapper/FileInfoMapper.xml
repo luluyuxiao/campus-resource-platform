@@ -51,6 +51,18 @@
         LIMIT 1
     </select>
 
+    <select id="selectAuthorizedNormalById" resultMap="FileInfoResultMap">
+        SELECT
+        <include refid="BaseColumnList"/>
+        FROM file_info
+        WHERE id = #{id}
+          AND status = 1
+          AND EXISTS (
+            SELECT 1 FROM user_file_authorization
+            WHERE user_id = #{userId} AND file_id = #{id}
+          )
+    </select>
+
     <!-- 秒传去重按 (file_md5, file_size) 查询，命中 uk_file_md5_size 唯一索引，最多一条。 -->
     <select id="selectByMd5AndSize" resultMap="FileInfoResultMap">
         SELECT

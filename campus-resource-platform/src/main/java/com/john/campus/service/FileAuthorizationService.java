@@ -13,6 +13,4 @@ public interface FileAuthorizationService {
     /** 真实上传命中已有内容时，原子增加引用次数并授予当前用户权限。 */
     void authorizeExistingFile(Long fileId, Long userId);
 
-    /** 判断用户是否可以使用指定 fileId 创建资料。 */
-    boolean isAuthorized(Long userId, Long fileId);
 }

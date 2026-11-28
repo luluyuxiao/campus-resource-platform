@@ -1,6 +1,7 @@
 package com.john.campus.service.impl;
 
 import com.john.campus.common.ErrorCode;
+import com.john.campus.entity.FileInfo;
 import com.john.campus.exception.BusinessException;
 import com.john.campus.service.FileStorageService;
 import java.io.IOException;
@@ -22,8 +23,7 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
 /**
- * 本地文件存储实现：把文件落盘到配置目录，计算 MD5、生成安全存储名并支持删除补偿。
- * 后续接入 MinIO / OSS 时可新增实现类，由 storage_type 区分，不影响调用方。
+ * 存储入口：新文件按配置写入，已登记文件按自身存储类型读取。
  */
 @Service
 public class FileStorageServiceImpl implements FileStorageService {
@@ -44,13 +44,22 @@ public class FileStorageServiceImpl implements FileStorageService {
      */
     private final ReentrantLock storageWriteLock = new ReentrantLock();
     private final long minFreeSpaceBytes;
+    private final MinioObjectStorage minioObjectStorage;
+    private final boolean minioWritesEnabled;
 
     public FileStorageServiceImpl(
             @Value("${app.upload.storage-path}") String storagePath,
-            @Value("${app.upload.min-free-space-bytes}") long minFreeSpaceBytes) {
+            @Value("${app.upload.min-free-space-bytes}") long minFreeSpaceBytes,
+            MinioObjectStorage minioObjectStorage,
+            @Value("${app.minio.write-enabled:false}") boolean minioWritesEnabled) {
         // 统一解析为规范化绝对路径，作为后续路径穿越校验的基准目录。
         this.storageRoot = Paths.get(storagePath).toAbsolutePath().normalize();
         this.minFreeSpaceBytes = minFreeSpaceBytes;
+        this.minioObjectStorage = minioObjectStorage;
+        if (minioWritesEnabled && !minioObjectStorage.isEnabled()) {
+            throw new IllegalArgumentException("写入 MinIO 前必须启用对象存储客户端");
+        }
+        this.minioWritesEnabled = minioWritesEnabled;
     }
 
     @Override
@@ -84,6 +93,11 @@ public class FileStorageServiceImpl implements FileStorageService {
     @Override
     public StoredFile store(MultipartFile file, String fileExt) {
         String storedName = buildStoredName(fileExt);
+        if (minioWritesEnabled) {
+            minioObjectStorage.store(file, storedName);
+            return new StoredFile(storedName, storedName, FileInfo.STORAGE_TYPE_MINIO);
+        }
+
         Path target = resolveSafeTarget(storedName);
         Path temporary = target.resolveSibling(target.getFileName() + ".part");
         storageWriteLock.lock();
@@ -109,7 +123,7 @@ public class FileStorageServiceImpl implements FileStorageService {
             }
             storageWriteLock.unlock();
         }
-        return new StoredFile(storedName, target.toString());
+        return new StoredFile(storedName, target.toString(), FileInfo.STORAGE_TYPE_LOCAL);
     }
 
     private void ensureEnoughSpace(long incomingFileSize) throws IOException {
@@ -136,7 +150,14 @@ public class FileStorageServiceImpl implements FileStorageService {
      * 调用方负责在使用完毕后关闭 inputStream，避免文件句柄泄漏。
      */
     @Override
-    public FileResource loadAsResource(String storagePath) {
+    public FileResource loadAsResource(FileInfo fileInfo) {
+        if (Integer.valueOf(FileInfo.STORAGE_TYPE_MINIO).equals(fileInfo.getStorageType())) {
+            return minioObjectStorage.load(fileInfo);
+        }
+        if (!Integer.valueOf(FileInfo.STORAGE_TYPE_LOCAL).equals(fileInfo.getStorageType())) {
+            throw new BusinessException(ErrorCode.FILE_TEMPORARILY_UNAVAILABLE, "文件存储类型不可用");
+        }
+        String storagePath = fileInfo.getStoragePath();
         if (!StringUtils.hasText(storagePath)) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "文件存储路径不能为空");
         }
@@ -159,15 +180,19 @@ public class FileStorageServiceImpl implements FileStorageService {
     }
 
     @Override
-    public void delete(String storagePath) {
-        if (!StringUtils.hasText(storagePath)) {
+    public void delete(StoredFile stored) {
+        if (stored.storageType() == FileInfo.STORAGE_TYPE_MINIO) {
+            minioObjectStorage.delete(stored.storagePath());
             return;
         }
+        if (stored.storageType() != FileInfo.STORAGE_TYPE_LOCAL) {
+            throw new BusinessException(ErrorCode.FILE_TEMPORARILY_UNAVAILABLE, "文件存储类型不可用");
+        }
         try {
-            Files.deleteIfExists(Paths.get(storagePath));
+            Files.deleteIfExists(validateStoragePath(stored.storagePath()));
         } catch (IOException ex) {
             // 补偿删除失败不应打断主流程，记录日志便于后续人工或定时任务清理。
-            log.warn("删除文件失败: {}", storagePath, ex);
+            log.warn("删除本地文件失败: {}", stored.storedName(), ex);
         }
     }
 

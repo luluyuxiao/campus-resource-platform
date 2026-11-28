@@ -11,11 +11,11 @@ import lombok.Setter;
 public class FileInfo extends BaseEntity {
 
     /**
-     * 本地磁盘存储，当前文件上传模块只实现该类型。
+     * 本地磁盘存储。
      */
     public static final int STORAGE_TYPE_LOCAL = 1;
     /**
-     * MinIO 对象存储，属后续扩展，当前为预留。
+     * 私有 MinIO 对象存储。
      */
     public static final int STORAGE_TYPE_MINIO = 2;
     /**

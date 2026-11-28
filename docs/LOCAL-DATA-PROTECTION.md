@@ -263,3 +263,5 @@ pwsh -NoProfile -File .\scripts\local\Test-LocalDataRestore.ps1
 | MySQL/Redis 丢失、整盘损坏、批量误删 | 本文的停机联合备份与隔离恢复 |
 
 在线保护的配置、数据库迁移、根目录身份文件、恢复状态机和演练步骤见 [`modules/10-file-online-protection-development-process.md`](modules/10-file-online-protection-development-process.md)。在线副本应放在独立物理盘；若与活动文件同盘，只能防逻辑误删，不能防硬盘损坏。
+
+启用 MinIO 后，单文件在线保护、上传目录备份和此文恢复流程覆盖本地文件。`storage_type=2` 的对象需对私有桶独立备份，并在恢复时逐条核对数据库记录和对象内容。 [对象存储切换](campushub/OBJECT_STORAGE.md)

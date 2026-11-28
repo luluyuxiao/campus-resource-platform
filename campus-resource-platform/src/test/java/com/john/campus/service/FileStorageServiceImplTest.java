@@ -6,8 +6,10 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.john.campus.common.ErrorCode;
+import com.john.campus.entity.FileInfo;
 import com.john.campus.exception.BusinessException;
 import com.john.campus.service.impl.FileStorageServiceImpl;
+import com.john.campus.service.impl.MinioObjectStorage;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -29,12 +31,20 @@ class FileStorageServiceImplTest {
     @Test
     void storeShouldPublishCompleteFileWithoutPartResidue() throws IOException {
         byte[] content = "complete-content".getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        FileStorageService service = new FileStorageServiceImpl(tempDir.toString(), 1L);
+        FileStorageService service = localStorage(1L);
 
         FileStorageService.StoredFile stored = service.store(
                 new MockMultipartFile("file", "a.txt", "text/plain", content), "txt");
 
         assertThat(Path.of(stored.storagePath())).hasBinaryContent(content);
+        assertThat(stored.storageType()).isEqualTo(FileInfo.STORAGE_TYPE_LOCAL);
+        FileInfo record = new FileInfo();
+        record.setStorageType(stored.storageType());
+        record.setStoragePath(stored.storagePath());
+        var loaded = service.loadAsResource(record);
+        try (InputStream stream = loaded.inputStream()) {
+            assertThat(stream.readAllBytes()).containsExactly(content);
+        }
         try (Stream<Path> paths = Files.list(tempDir)) {
             assertThat(paths.noneMatch(path -> path.getFileName().toString().endsWith(".part"))).isTrue();
         }
@@ -42,7 +52,7 @@ class FileStorageServiceImplTest {
 
     @Test
     void insufficientSpaceShouldUseDedicatedErrorAndWriteNothing() {
-        FileStorageService service = new FileStorageServiceImpl(tempDir.toString(), Long.MAX_VALUE);
+        FileStorageService service = localStorage(Long.MAX_VALUE);
         MockMultipartFile file = new MockMultipartFile("file", "a.txt", "text/plain", new byte[]{1});
 
         assertThatThrownBy(() -> service.store(file, "txt"))
@@ -53,7 +63,7 @@ class FileStorageServiceImplTest {
 
     @Test
     void inputFailureShouldCleanTemporaryFile() throws IOException {
-        FileStorageService service = new FileStorageServiceImpl(tempDir.toString(), 1L);
+        FileStorageService service = localStorage(1L);
         MultipartFile brokenFile = mock(MultipartFile.class);
         when(brokenFile.getSize()).thenReturn(3L);
         when(brokenFile.getInputStream()).thenAnswer(invocation -> failingInputStream());
@@ -62,6 +72,23 @@ class FileStorageServiceImplTest {
                 .isInstanceOfSatisfying(BusinessException.class,
                         ex -> assertThat(ex.getCode()).isEqualTo(ErrorCode.SERVER_ERROR.getCode()));
         assertDirectoryEmpty();
+    }
+
+    @Test
+    void unsupportedStorageTypeShouldFailWithoutReadingLocalFile() throws IOException {
+        Path localFile = Files.writeString(tempDir.resolve("local.txt"), "local contents");
+        FileInfo fileInfo = new FileInfo();
+        fileInfo.setStorageType(FileInfo.STORAGE_TYPE_OSS);
+        fileInfo.setStoragePath(localFile.toString());
+
+        FileStorageService service = localStorage(1L);
+        assertThatThrownBy(() -> service.loadAsResource(fileInfo))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo(ErrorCode.FILE_TEMPORARILY_UNAVAILABLE.getCode()));
+    }
+
+    private FileStorageService localStorage(long minFreeSpaceBytes) {
+        return new FileStorageServiceImpl(tempDir.toString(), minFreeSpaceBytes, mock(MinioObjectStorage.class), false);
     }
 
     private InputStream failingInputStream() {

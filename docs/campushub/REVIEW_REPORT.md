@@ -30,3 +30,7 @@
 ## Phase 1 下载计数复审
 
 独立审查确认脚本只删除当前执行取得的标记，客户端超时时保留 Redis 结果，榜单只在计数确认后更新。两处下载页面改以统计是否确认提示。Redis 竞争用例与真实 MySQL 排空分别验证，串行基准在每组结束后删除该组的合成 Key。该基准只报告计数路径的实测延迟。 [下载测试](TEST_REPORT.md#phase-1-下载计数原子化)
+
+## Phase 2 对象存储首轮复审
+
+审查指出初选 SDK 存在官方已披露的高危漏洞，交付版本改用 MinIO Java `9.0.4`，匹配 OkHttp JVM 及 Kotlin 运行时后重跑构建和真实服务。读取以数据库存储类型为准，发生不确定提交时保留对象。桶策略和实际身份通过 6 MiB 上传验证，已有本地任务继续过滤为本地文件。 [官方安全公告](https://github.com/minio/minio-java/security/advisories/GHSA-h7rh-xfpj-hpcm) · [真实服务验收](TEST_REPORT.md#phase-2-私有对象存储兼容读写)

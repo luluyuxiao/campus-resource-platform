@@ -14,6 +14,9 @@ public interface FileInfoMapper {
      */
     FileInfo selectNormalById(@Param("id") Long id);
 
+    /** 预检只返回当前用户已获授权的正常文件。 */
+    FileInfo selectAuthorizedNormalById(@Param("id") Long id, @Param("userId") Long userId);
+
     /**
      * 按 MD5 和文件大小查询文件，命中 uk_file_md5_size 唯一索引，用于秒传去重判断。
      */

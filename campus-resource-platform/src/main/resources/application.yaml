@@ -59,6 +59,13 @@ app:
     storage-path: ${APP_UPLOAD_STORAGE_PATH:./data/user-uploads}
     # 就绪检查和落盘前容量校验共用该安全水位，生产环境必须显式为正数。
     min-free-space-bytes: ${APP_UPLOAD_MIN_FREE_SPACE_BYTES:268435456}
+  minio:
+    enabled: ${APP_MINIO_ENABLED:false}
+    write-enabled: ${APP_MINIO_WRITE_ENABLED:false}
+    endpoint: ${APP_MINIO_ENDPOINT:}
+    bucket: ${APP_MINIO_BUCKET:}
+    access-key: ${APP_MINIO_ACCESS_KEY:}
+    secret-key: ${APP_MINIO_SECRET_KEY:}
   file-protection:
     # 默认关闭；完成迁移、双根目录身份文件和真实删除恢复验收后才能启用。
     enabled: ${FILE_PROTECTION_ENABLED:false}
