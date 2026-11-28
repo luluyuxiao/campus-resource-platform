@@ -1,5 +1,9 @@
 # 当前项目状态
 
+## CampusHub Phase 1 管理员权限时效（2026-11-28）
+
+- 审核与手动重建总榜的七个入口同时校验令牌的原始管理员角色和 MySQL 当前角色、账号状态。隔离环境真实令牌在降权和禁用后共 14 次均被拒绝，后端 276 项回归通过。 [验收](campushub/TEST_REPORT.md#phase-1-管理员权限时效)
+
 ## CampusHub Phase 0（2026-11-28）
 
 - 完成现状审计、12 项风险定位、10 个参考仓库调研和分阶段路线。下载增量同步由整 Hash 读取改为 HSCAN，验证了真实 Redis 和 MySQL 下跨重启的 1,200 条增量对账。 [路线图](campushub/PROJECT_ROADMAP.md) · [独立审查](campushub/REVIEW_REPORT.md)

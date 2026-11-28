@@ -3,7 +3,6 @@ package com.john.campus.service.impl;
 import com.john.campus.common.ErrorCode;
 import com.john.campus.common.LoginUser;
 import com.john.campus.common.PageResult;
-import com.john.campus.common.UserContextHolder;
 import com.john.campus.dto.AuditApproveDTO;
 import com.john.campus.dto.AuditRejectDTO;
 import com.john.campus.dto.PageQuery;
@@ -29,7 +28,6 @@ import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -55,6 +53,7 @@ public class AuditServiceImpl implements AuditService {
     private static final int DEFAULT_PAGE_SIZE = 10;
     private static final int MAX_PAGE_SIZE = 100;
 
+    private final AdminAuthorization adminAuthorization;
     /**
      * 资料表访问入口，用于查询待审核资料和执行状态流转。
      */
@@ -84,8 +83,8 @@ public class AuditServiceImpl implements AuditService {
      */
     private final ResourceDetailCacheService resourceDetailCacheService;
 
-    @Autowired
     public AuditServiceImpl(
+            AdminAuthorization adminAuthorization,
             ResourceMapper resourceMapper,
             AuditRecordMapper auditRecordMapper,
             FileInfoMapper fileInfoMapper,
@@ -93,6 +92,7 @@ public class AuditServiceImpl implements AuditService {
             FileAvailabilityService fileAvailabilityService,
             RankingService rankingService,
             ObjectProvider<ResourceDetailCacheService> resourceDetailCacheServiceProvider) {
+        this.adminAuthorization = adminAuthorization;
         this.resourceMapper = resourceMapper;
         this.auditRecordMapper = auditRecordMapper;
         this.fileInfoMapper = fileInfoMapper;
@@ -100,25 +100,6 @@ public class AuditServiceImpl implements AuditService {
         this.fileAvailabilityService = fileAvailabilityService;
         this.rankingService = rankingService;
         this.resourceDetailCacheService = resourceDetailCacheServiceProvider.getIfAvailable();
-    }
-
-    /**
-     * 保留现有审核单元测试的构造入口；生产环境由 Spring 使用带缓存提供器的构造方法。
-     */
-    public AuditServiceImpl(
-            ResourceMapper resourceMapper,
-            AuditRecordMapper auditRecordMapper,
-            FileInfoMapper fileInfoMapper,
-            FileStorageService fileStorageService,
-            FileAvailabilityService fileAvailabilityService,
-            RankingService rankingService) {
-        this.resourceMapper = resourceMapper;
-        this.auditRecordMapper = auditRecordMapper;
-        this.fileInfoMapper = fileInfoMapper;
-        this.fileStorageService = fileStorageService;
-        this.fileAvailabilityService = fileAvailabilityService;
-        this.rankingService = rankingService;
-        this.resourceDetailCacheService = null;
     }
 
     /**
@@ -130,7 +111,7 @@ public class AuditServiceImpl implements AuditService {
             Integer resourceType,
             Long uploaderId,
             PageQuery pageQuery) {
-        requireAdmin();
+        adminAuthorization.requireCurrentAdmin();
         validateResourceType(resourceType);
         validateUploaderId(uploaderId);
         int pageNo = resolvePageNo(pageQuery);
@@ -153,7 +134,7 @@ public class AuditServiceImpl implements AuditService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public AuditResultVO approve(Long resourceId, AuditApproveDTO dto) {
-        LoginUser admin = requireAdmin();
+        LoginUser admin = adminAuthorization.requireCurrentAdmin();
         validateResourceId(resourceId);
         String auditReason = trimToNull(dto == null ? null : dto.getAuditReason());
         validateOptionalReason(auditReason, "审核意见长度不能超过 500");
@@ -189,7 +170,7 @@ public class AuditServiceImpl implements AuditService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public AuditResultVO reject(Long resourceId, AuditRejectDTO dto) {
-        LoginUser admin = requireAdmin();
+        LoginUser admin = adminAuthorization.requireCurrentAdmin();
         validateResourceId(resourceId);
         String rejectReason = trimToNull(dto == null ? null : dto.getRejectReason());
         validateRequiredReason(rejectReason, "拒绝原因不能为空", "拒绝原因长度不能超过 500");
@@ -222,7 +203,7 @@ public class AuditServiceImpl implements AuditService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public AuditResultVO offline(Long resourceId, ResourceOfflineDTO dto) {
-        LoginUser admin = requireAdmin();
+        LoginUser admin = adminAuthorization.requireCurrentAdmin();
         validateResourceId(resourceId);
         String offlineReason = trimToNull(dto == null ? null : dto.getOfflineReason());
         validateRequiredReason(offlineReason, "下架原因不能为空", "下架原因长度不能超过 500");
@@ -297,7 +278,7 @@ public class AuditServiceImpl implements AuditService {
      */
     @Override
     public List<AuditRecordVO> listAuditRecords(Long resourceId) {
-        requireAdmin();
+        adminAuthorization.requireCurrentAdmin();
         validateResourceId(resourceId);
         requireResource(resourceId);
         return auditRecordMapper.selectByResourceId(resourceId).stream()
@@ -310,7 +291,7 @@ public class AuditServiceImpl implements AuditService {
      */
     @Override
     public ReviewFileInfo loadReviewFile(Long resourceId, Long revision) {
-        requireAdmin();
+        adminAuthorization.requireCurrentAdmin();
         validateResourceId(resourceId);
 
         Resource resource = requireResource(resourceId);
@@ -341,17 +322,6 @@ public class AuditServiceImpl implements AuditService {
         if (resource.getRevision() != expected) {
             throw new BusinessException(ErrorCode.RESOURCE_STATUS_INVALID, "资料已变化，请刷新审核列表");
         }
-    }
-
-    /**
-     * 管理员权限来自 JWT 写入的 LoginUser，不能接受前端传 role 参数。
-     */
-    private LoginUser requireAdmin() {
-        LoginUser loginUser = UserContextHolder.getRequired();
-        if (!loginUser.isAdmin()) {
-            throw new BusinessException(ErrorCode.FORBIDDEN);
-        }
-        return loginUser;
     }
 
     /**

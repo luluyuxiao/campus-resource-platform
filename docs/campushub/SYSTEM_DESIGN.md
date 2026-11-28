@@ -4,7 +4,7 @@
 
 | 模块 | 入口与事实来源 | 关键并发约束 |
 | --- | --- | --- |
-| 认证 | `AuthController → AuthServiceImpl / AuthSessionService → UserMapper / Redis` | BCrypt、JWT、Refresh Token 轮换和会话撤销。现有 Access Token 中的角色可能在降权后继续有效至过期。 |
+| 认证 | `AuthController → AuthServiceImpl / AuthSessionService → UserMapper / Redis` | BCrypt、JWT、Refresh Token 轮换和会话撤销。审核和手动总榜重建在 `AdminAuthorization` 复核 MySQL 角色与账号状态，仍要求签发时为管理员。 |
 | 上传与审核 | `FileController → FileServiceImpl → FileStorageService / FileInfoMapper`；`AuditController / ResourceController → Service → ResourceMapper` | 文件按 MD5 和大小去重，引用权由 MySQL 授权表记录。资料修改、审核及删除使用版本和状态条件，待审文件以角色、状态和版本受控读取。 |
 | 搜索与详情 | `SearchController / ResourceController → SearchServiceImpl / ResourceServiceImpl → ResourceMapper` | 搜索 SQL 仅返回已通过资料。详情读取时先用 MySQL 校验公开状态及版本，再使用 Redis 公共缓存。 |
 | 下载与热度 | `DownloadController → DownloadServiceImpl → DownloadRateLimiter / Redis / DownloadRecordMapper` | 用户与 IP 限流，下载票据含当前版本，单次消费由 Lua 比较删除。增量从 live Hash 隔离到 UUID 批次，MySQL 幂等明细和计数单事务，提交后 HDEL。 |

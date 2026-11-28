@@ -1,5 +1,9 @@
 # 分支交接记录
 
+## 2026-11-28 CampusHub Phase 1 管理员权限时效
+
+- 在 `codex/campushub-phase1` 接续 `f593098`。`AdminAuthorization` 与 `UserMapper` 负责当前角色和状态复核，现有用户表与令牌格式兼容。隔离环境全量 `mvn clean verify` 276 项通过，七个后台入口分别验证降权、禁用和拒绝后的副作用。 [测试](campushub/TEST_REPORT.md#phase-1-管理员权限时效)
+
 ## 2026-11-28 CampusHub Phase 0
 
 - 当前开发分支 `codex/campushub-phase0`，包含 `codex/resource-lifecycle@ac15f7d`，`main` 和 `dev` 保留。HSCAN 提交沿用当前 Schema、Redis Key 和调度配置。回退依照 UUID 批次与数字别名核对说明执行。 [数据库设计](campushub/DATABASE_DESIGN.md)

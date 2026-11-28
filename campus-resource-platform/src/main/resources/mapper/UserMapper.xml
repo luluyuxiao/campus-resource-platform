@@ -55,6 +55,13 @@
         LIMIT 1
     </select>
 
+    <select id="existsWithRoleAndStatus" resultType="boolean" useCache="false">
+        SELECT EXISTS (
+            SELECT 1 FROM `user`
+            WHERE id = #{id} AND role = #{role} AND status = #{status}
+        )
+    </select>
+
     <!-- 注册插入用户；可选字段为空时不写入，保留数据库默认值和唯一索引语义。 -->
     <insert id="insert" parameterType="com.john.campus.entity.User" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO `user`

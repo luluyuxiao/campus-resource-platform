@@ -1,0 +1,9 @@
+DROP TABLE IF EXISTS `user`;
+
+CREATE TABLE `user` (
+  id BIGINT NOT NULL PRIMARY KEY,
+  role TINYINT NOT NULL,
+  status TINYINT NOT NULL
+);
+
+INSERT INTO `user` (id, role, status) VALUES (90001, 2, 1);

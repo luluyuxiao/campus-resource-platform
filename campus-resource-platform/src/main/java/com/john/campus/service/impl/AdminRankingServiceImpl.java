@@ -1,9 +1,5 @@
 package com.john.campus.service.impl;
 
-import com.john.campus.common.ErrorCode;
-import com.john.campus.common.LoginUser;
-import com.john.campus.common.UserContextHolder;
-import com.john.campus.exception.BusinessException;
 import com.john.campus.service.AdminRankingService;
 import com.john.campus.service.HotRankingMaintenanceService;
 import org.springframework.stereotype.Service;
@@ -14,22 +10,22 @@ import org.springframework.stereotype.Service;
 @Service
 public class AdminRankingServiceImpl implements AdminRankingService {
 
+    private final AdminAuthorization adminAuthorization;
     /** 实际执行总榜构建、原子切换和分布式锁保护的维护服务。 */
     private final HotRankingMaintenanceService hotRankingMaintenanceService;
 
-    public AdminRankingServiceImpl(HotRankingMaintenanceService hotRankingMaintenanceService) {
+    public AdminRankingServiceImpl(AdminAuthorization adminAuthorization,
+                                   HotRankingMaintenanceService hotRankingMaintenanceService) {
+        this.adminAuthorization = adminAuthorization;
         this.hotRankingMaintenanceService = hotRankingMaintenanceService;
     }
 
     /**
-     * 仅允许 JWT 已认证的管理员触发。普通用户即使知道后台地址也不能覆盖线上总榜。
+     * 只有当前仍具备管理员权限的已认证用户才可以触发手动重建。
      */
     @Override
     public void rebuildAllHotRanking() {
-        LoginUser loginUser = UserContextHolder.getRequired();
-        if (!loginUser.isAdmin()) {
-            throw new BusinessException(ErrorCode.FORBIDDEN);
-        }
+        adminAuthorization.requireCurrentAdmin();
         hotRankingMaintenanceService.rebuildAllHotRanking();
     }
 }

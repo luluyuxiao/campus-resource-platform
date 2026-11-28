@@ -14,3 +14,16 @@
 独立审查后，人工写入的 `0101` 一类正数字段保持原样。现有增量写入路径会生成规范字段。发现历史别名时该轮停止并记录批次，保留内容供运维结合幂等明细核对。数据库持久化失败与 Redis 确认失败通过单测注入，验证同 UUID 重试路径。真实中间件场景验证的是完成首轮提交后的正常重启。
 
 可用 [业务闭环验收](../test/2026-11-28-resource-lifecycle-report.md) 追溯旧版生命周期与管理员预览。本轮可靠性修补使用原有 API、表结构和 Redis Keys。 [审查记录](REVIEW_REPORT.md)
+
+## Phase 1 管理员权限时效
+
+2026-11-28 在独立 MySQL `23317`、Redis `26390` 和打包后端 `28083` 验收。
+
+| 验证 | 结果 |
+| --- | --- |
+| `mvn -Dtest=AuditServiceDatabaseIntegrationTest#authenticatedAdminShouldLoseAuditAccessAfterAccountChanges test`，变更前 | 降权后仍能完成只读待审查询，期望拒绝的断言失败。 |
+| `mvn clean verify`，变更后 | 276 项通过，0 失败、错误或跳过。覆盖当前账号降权、禁用、删除、查询失败和审核流水插入失败后事务回滚。 |
+| 真实 JWT 和 MySQL 的 HTTP 回归 | 管理员可预览原文件并重建榜单。同一令牌在降权后与禁用后分别请求七个入口，14 次均返回 HTTP 403/`40301`，资料版本、审核记录和榜单哨兵保持一致。新提权前的普通 Access 仍被拒绝，刷新后可用；无令牌 `40101`，退出后的旧令牌 `40105`。 |
+| 审核测试库防护反例 | 实际库名不符合专用审核测试库格式时，`@BeforeAll` 拒绝且保留该隔离库的 `user` 哨兵。测试用 `MYSQL_TEST_URL` 的库名匹配 `(campus_resource_platform\|campushub_[a-z0-9_]+)_audit_(test\|fixture)`。 |
+
+权限检查以当前请求首次进入后台服务时为界。已经通过检查的操作可能完成。 [认证与会话](../modules/01-auth-token-lifecycle.md) · [独立审查](REVIEW_REPORT.md)

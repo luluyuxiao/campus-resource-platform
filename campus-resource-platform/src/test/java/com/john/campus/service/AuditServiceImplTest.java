@@ -11,9 +11,12 @@ import com.john.campus.dto.AuditRejectDTO;
 import com.john.campus.dto.ResourceOfflineDTO;
 import com.john.campus.entity.FileInfo;
 import com.john.campus.entity.Resource;
+import com.john.campus.entity.User;
 import com.john.campus.mapper.AuditRecordMapper;
 import com.john.campus.mapper.FileInfoMapper;
 import com.john.campus.mapper.ResourceMapper;
+import com.john.campus.mapper.UserMapper;
+import com.john.campus.service.impl.AdminAuthorization;
 import com.john.campus.service.impl.AuditServiceImpl;
 import java.io.ByteArrayInputStream;
 import org.junit.jupiter.api.AfterEach;
@@ -32,6 +35,8 @@ import org.springframework.transaction.support.TransactionSynchronizationUtils;
 @ExtendWith(MockitoExtension.class)
 class AuditServiceImplTest {
 
+    @Mock
+    private UserMapper userMapper;
     @Mock
     private ResourceMapper resourceMapper;
     @Mock
@@ -54,7 +59,9 @@ class AuditServiceImplTest {
     @BeforeEach
     void setUp() {
         when(resourceDetailCacheServiceProvider.getIfAvailable()).thenReturn(resourceDetailCacheService);
+        when(userMapper.existsWithRoleAndStatus(90001L, User.ROLE_ADMIN, User.STATUS_NORMAL)).thenReturn(true);
         auditService = new AuditServiceImpl(
+                new AdminAuthorization(userMapper),
                 resourceMapper,
                 auditRecordMapper,
                 fileInfoMapper,

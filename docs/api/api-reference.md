@@ -30,6 +30,8 @@
 | `Authorization` | 登录接口之外按需必填 | JWT，格式：`Bearer {token}` |
 | `Content-Type` | 是 | JSON 接口使用 `application/json`，上传接口使用 `multipart/form-data` |
 
+后台审核和手动总榜重建要求 Access Token 签发角色为管理员，且请求进入服务时 MySQL 账号仍存在、启用并保有管理员角色。账号已降权、禁用或删除返回 HTTP `403`、业务码 `40301`。新提权的账号需要刷新或重新登录获取管理员 Access Token。未登录、Token 失效或会话撤销沿用 `401xx`，查库失败返回 `50001`，本次后台操作终止。
+
 ### 2.3 统一响应结构
 
 成功响应：

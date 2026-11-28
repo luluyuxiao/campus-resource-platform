@@ -19,6 +19,9 @@ public interface UserMapper {
      */
     User selectById(@Param("id") Long id);
 
+    /** 按主键检查权限，只返回账号是否同时满足角色和状态条件。 */
+    boolean existsWithRoleAndStatus(@Param("id") Long id, @Param("role") int role, @Param("status") int status);
+
     /**
      * 插入新用户，数据库自增主键会回填到 user.id。
      */

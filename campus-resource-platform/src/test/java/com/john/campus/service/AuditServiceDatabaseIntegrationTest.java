@@ -15,9 +15,11 @@ import com.john.campus.dto.ResourceOfflineDTO;
 import com.john.campus.dto.ResourceUpdateDTO;
 import com.john.campus.entity.AuditRecord;
 import com.john.campus.entity.Resource;
+import com.john.campus.entity.User;
 import com.john.campus.exception.BusinessException;
 import com.john.campus.mapper.AuditRecordMapper;
 import com.john.campus.mapper.ResourceMapper;
+import com.john.campus.service.impl.AdminAuthorization;
 import com.john.campus.service.impl.AuditServiceImpl;
 import com.john.campus.service.impl.FavoriteServiceImpl;
 import com.john.campus.service.impl.RankingServiceImpl;
@@ -34,11 +36,13 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.mybatis.spring.boot.test.autoconfigure.MybatisTest;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -50,7 +54,7 @@ import org.springframework.transaction.annotation.Transactional;
  * 审核服务数据库集成测试：使用本机 MySQL 执行真实 MyBatis XML，验证状态机、事务和审核记录留痕。
  */
 @MybatisTest
-@Import({MyBatisConfig.class, AuditServiceImpl.class, RankingServiceImpl.class,
+@Import({MyBatisConfig.class, AdminAuthorization.class, AuditServiceImpl.class, RankingServiceImpl.class,
         ResourceServiceImpl.class, FavoriteServiceImpl.class})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @TestPropertySource(properties = {
@@ -63,7 +67,8 @@ import org.springframework.transaction.annotation.Transactional;
         "mybatis.configuration.map-underscore-to-camel-case=true"
 })
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
-@Sql(scripts = "/sql/resource-db-test-schema.sql", executionPhase = Sql.ExecutionPhase.BEFORE_TEST_METHOD)
+@Sql(scripts = {"/sql/resource-db-test-schema.sql", "/sql/audit-account-test-schema.sql"},
+        executionPhase = Sql.ExecutionPhase.BEFORE_TEST_METHOD)
 class AuditServiceDatabaseIntegrationTest {
 
     private static final long ADMIN_USER_ID = 90001L;
@@ -99,6 +104,14 @@ class AuditServiceDatabaseIntegrationTest {
      */
     @MockitoBean
     private FileAvailabilityService fileAvailabilityService;
+
+    @BeforeAll
+    static void requireDedicatedAuditTestSchema(@Autowired JdbcTemplate jdbcTemplate) {
+        // 本类的 @Sql 会重建表，先检查连接实际选中的库名。
+        String schema = jdbcTemplate.queryForObject("SELECT DATABASE()", String.class);
+        assertThat(schema).as("审核集成测试需要专用 schema")
+                .matches("(campus_resource_platform|campushub_[a-z0-9_]+)_audit_(test|fixture)");
+    }
 
     @AfterEach
     void clearUserContext() {
@@ -137,6 +150,10 @@ class AuditServiceDatabaseIntegrationTest {
     @Test
     void auditEntriesShouldRejectStudentRoleBeforeBusinessAccess() {
         mockStudent();
+        assertAllAuditCallsForbidden();
+    }
+
+    private void assertAllAuditCallsForbidden() {
         AuditRejectDTO rejectDTO = new AuditRejectDTO();
         rejectDTO.setRejectReason("内容不完整");
         ResourceOfflineDTO offlineDTO = new ResourceOfflineDTO();
@@ -148,6 +165,27 @@ class AuditServiceDatabaseIntegrationTest {
         assertForbidden(() -> auditService.reject(100L, rejectDTO));
         assertForbidden(() -> auditService.offline(100L, offlineDTO));
         assertForbidden(() -> auditService.listAuditRecords(100L));
+        assertForbidden(() -> auditService.loadReviewFile(100L, 0L));
+    }
+
+    @Test
+    void authenticatedAdminShouldLoseAuditAccessAfterAccountChanges() {
+        mockAdmin();
+        insertLifecycleFixture();
+        assertThat(auditService.listPendingReviews(null, null, null, new PageQuery()).total()).isEqualTo(1L);
+
+        jdbcTemplate.update("UPDATE `user` SET role = ? WHERE id = ?", User.ROLE_STUDENT, ADMIN_USER_ID);
+        assertAllAuditCallsForbidden();
+
+        jdbcTemplate.update("UPDATE `user` SET role = ?, status = ? WHERE id = ?",
+                User.ROLE_ADMIN, User.STATUS_DISABLED, ADMIN_USER_ID);
+        assertAllAuditCallsForbidden();
+
+        jdbcTemplate.update("DELETE FROM `user` WHERE id = ?", ADMIN_USER_ID);
+        assertAllAuditCallsForbidden();
+
+        assertThat(resourceMapper.selectById(100L).getRevision()).isZero();
+        assertThat(auditRecordMapper.selectByResourceId(100L)).isEmpty();
     }
 
     @Test
@@ -257,11 +295,15 @@ class AuditServiceDatabaseIntegrationTest {
     void approveShouldRollbackResourceUpdateWhenAuditRecordInsertFails() {
         insertResource(100L, STUDENT_USER_ID, 200L, Resource.STATUS_PENDING_REVIEW,
                 "Java 待回滚资料", Resource.TYPE_COURSEWARE, LocalDateTime.of(2026, 1, 2, 10, 0));
-        // 构造缺失管理员 ID 的登录态，让 resource 更新成功后在 audit_record NOT NULL 约束处失败。
-        UserContextHolder.set(new LoginUser(null, 2, "audit-admin-missing-id-jti"));
+        mockAdmin();
+        jdbcTemplate.execute("""
+                CREATE TRIGGER reject_audit_insert BEFORE INSERT ON audit_record FOR EACH ROW
+                SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'fixture audit insert rejected'
+                """);
 
         assertThatThrownBy(() -> auditService.approve(100L, new AuditApproveDTO()))
-                .isInstanceOf(RuntimeException.class);
+                .isInstanceOf(DataAccessException.class)
+                .hasRootCauseMessage("fixture audit insert rejected");
 
         Resource resource = resourceMapper.selectById(100L);
         assertThat(resource.getStatus()).isEqualTo(Resource.STATUS_PENDING_REVIEW);

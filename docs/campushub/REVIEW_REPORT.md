@@ -14,7 +14,7 @@
 | 8 文件孤儿 | P2，源码确认。`FileServiceImpl` 在文件写入和数据库最终提交之间存在进程崩溃窗口。 | Phase 2 用持久上传状态、隔离暂存、宽限期和双向对账。验证文件成功但 DB 失败时仍可恢复且不误删引用对象。 |
 | 9 排行榜分页漂移 | P2，源码确认。`RankingServiceImpl` 和 `HotRankingMaintenanceServiceImpl` 使用可变 ZSet 的 offset 扫描，分数换位时可能重复或跳过。 | 构造跨批次更新对照，先在公开列表内按 ID 去重，是否要求候选完全稳定由产品语义决定。 |
 | 10 重建与快照 | P2，取舍和待实验。总榜 `RENAME` 和实时写由同一读写锁协调，MySQL 下载增量未同步时，重建基准可能短暂偏低。 | 注入重建竞争，观测延迟、队列和快照滞后。对账 Redis、MySQL 及 pending 批次。 |
-| 11 JWT 与刷新 | 部分实现，P1 权限时效。`AuthServiceImpl#refresh` 检查账号，`JwtAuthenticationInterceptor#preHandle` 仍信签发时角色。 | Phase 1补后台即时复核或权限版本，覆盖降权、禁用、会话撤销和并发刷新。 |
+| 11 JWT 与刷新 | P1 已修复。`AdminAuthorization#requireCurrentAdmin` 先验证签发角色，再查账号当前启用状态与管理员角色。 | 七个后台入口共用授权。检查发生在业务操作前，覆盖撤权提交后的新授权，已通过检查的在途操作可能完成。 [测试](TEST_REPORT.md) |
 | 12 查询和索引 | 混合。下载历史 N+1 已改批量。`SearchServiceImpl` 的 `int` offset 存在乘法溢出，`ResourceMapper.xml` 前置通配和深 OFFSET 待实测。 | 先在隔离库复现极端页码，并在同规模上比较执行计划。查询限制、键集分页和全文各自验证后选择。 |
 
 ## HSCAN 差异审查
@@ -22,3 +22,7 @@
 独立审查确认游标会关闭，选入的字段数量有上限，有效增量仍在 MySQL 提交后才被确认。审查发现两项 P2。对历史手工产生的非标准正数字段，最终实现保留批次并记录 WARN，防止同一资料的数字别名占用同一幂等键后发生静默丢数。发现告警时检查 Redis 剩余批次与 MySQL 幂等明细，调度状态 `COMPLETED` 仅表示调用正常返回。性能脚本已改为自启独立 Redis，合成 key 设 TTL，指标仅描述 RESP 响应与客户端读耗时。独立复核确认两项 P2 已关闭。
 
 [复现与测试](TEST_REPORT.md) · [性能证据](BENCHMARK_REPORT.md) · [实施路线](PROJECT_ROADMAP.md)
+
+## Phase 1 管理员授权复审
+
+独立审查确认审核和总榜重建的七个入口均经过共享授权，账号查询只返回是否匹配，失败时终止业务。回滚用例用正常管理员通过权限检查后，让 MySQL 触发器拒绝审核流水写入。审查另指出集成测试脚本重建 `user` 的风险，修复后在首个 `@Sql` 之前核对实际数据库名属于专用审核测试库。
