@@ -1,5 +1,7 @@
 package com.john.campus.service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.john.campus.common.ErrorCode;
 import com.john.campus.common.UserContextHolder;
 import com.john.campus.entity.FileInfo;
@@ -22,6 +24,7 @@ import org.springframework.stereotype.Service;
 public class ResourcePreviewService {
 
     private static final MediaType UTF8_TEXT = new MediaType(MediaType.TEXT_PLAIN, StandardCharsets.UTF_8);
+    private static final MediaType STRUCTURED_PREVIEW = MediaType.valueOf("application/vnd.campushub.preview+json");
     private static final int TEXT_PREVIEW_LIMIT = 256 * 1024;
     private static final Map<String, MediaType> PREVIEW_TYPES = Map.of(
             "pdf", MediaType.APPLICATION_PDF,
@@ -36,15 +39,22 @@ public class ResourcePreviewService {
     private final FileAvailabilityService fileAvailabilityService;
     private final FileStorageService fileStorageService;
     private final DownloadRateLimiter downloadRateLimiter;
+    private final StructuredFilePreviewService structuredPreview;
+    private final AuditService auditService;
+    private final ObjectMapper objectMapper;
 
     public ResourcePreviewService(ResourceMapper resourceMapper, FileInfoMapper fileInfoMapper,
                                   FileAvailabilityService fileAvailabilityService, FileStorageService fileStorageService,
-                                  DownloadRateLimiter downloadRateLimiter) {
+                                  DownloadRateLimiter downloadRateLimiter, StructuredFilePreviewService structuredPreview,
+                                  AuditService auditService, ObjectMapper objectMapper) {
         this.resourceMapper = resourceMapper;
         this.fileInfoMapper = fileInfoMapper;
         this.fileAvailabilityService = fileAvailabilityService;
         this.fileStorageService = fileStorageService;
         this.downloadRateLimiter = downloadRateLimiter;
+        this.structuredPreview = structuredPreview;
+        this.auditService = auditService;
+        this.objectMapper = objectMapper;
     }
 
     public PreviewFile loadPublic(Long resourceId, Long revision, String ip) {
@@ -52,10 +62,27 @@ public class ResourcePreviewService {
         if (!resource.isVisibleToPublic()) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "资料不存在");
         }
-        return loadFile(resource, revision);
+        return preview(requireFile(resource, revision));
     }
 
     public PreviewFile loadOwned(Long resourceId, Long revision, String ip) {
+        return preview(requireOwnedFile(resourceId, revision, ip));
+    }
+
+    public PreviewFile loadReview(Long resourceId, Long revision) {
+        AuditService.ReviewFileInfo original = auditService.loadReviewFile(resourceId, revision);
+        String format = normalizeFormat(original.fileExt());
+        return preview(format, new FileStorageService.FileResource(original.inputStream(), original.contentLength()));
+    }
+
+    public DownloadService.DownloadFileInfo loadOwnedOriginal(Long resourceId, Long revision, String ip) {
+        FileInfo info = requireOwnedFile(resourceId, revision, ip);
+        FileStorageService.FileResource file = open(info);
+        return new DownloadService.DownloadFileInfo(file.inputStream(), info.getOriginalName(),
+                MediaType.APPLICATION_OCTET_STREAM_VALUE, file.contentLength());
+    }
+
+    private FileInfo requireOwnedFile(Long resourceId, Long revision, String ip) {
         Long userId = UserContextHolder.getRequiredUserId();
         Resource resource = requireResource(resourceId, revision, userId, ip);
         if (!Objects.equals(resource.getUploaderId(), userId)) {
@@ -64,7 +91,7 @@ public class ResourcePreviewService {
         if (Integer.valueOf(Resource.STATUS_DELETED).equals(resource.getStatus())) {
             throw new BusinessException(ErrorCode.RESOURCE_STATUS_INVALID, "资料已删除，无法预览");
         }
-        return loadFile(resource, revision);
+        return requireFile(resource, revision);
     }
 
     private Resource requireResource(Long resourceId, Long revision, long userId, String ip) {
@@ -80,7 +107,7 @@ public class ResourcePreviewService {
         return resource;
     }
 
-    private PreviewFile loadFile(Resource resource, long revision) {
+    private FileInfo requireFile(Resource resource, long revision) {
         if (resource.getRevision() != revision) {
             throw new BusinessException(ErrorCode.RESOURCE_STATUS_INVALID, "资料已变化，请刷新后重试");
         }
@@ -88,16 +115,40 @@ public class ResourcePreviewService {
         if (fileInfo == null) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "资料文件不存在");
         }
-        String ext = fileInfo.getFileExt();
-        MediaType type = ext == null ? null : PREVIEW_TYPES.get(ext.toLowerCase(Locale.ROOT));
-        if (type == null) {
-            throw new BusinessException(ErrorCode.FILE_TYPE_NOT_ALLOWED, "此文件格式暂不支持在线预览");
-        }
+        return fileInfo;
+    }
 
+    private FileStorageService.FileResource open(FileInfo fileInfo) {
         fileAvailabilityService.requireAvailable(fileInfo);
-        FileStorageService.FileResource file = fileStorageService.loadAsResource(fileInfo);
+        return fileStorageService.loadAsResource(fileInfo);
+    }
+
+    private PreviewFile preview(FileInfo info) {
+        String format = normalizeFormat(info.getFileExt());
+        if (structuredPreview.supports(format) && !structuredPreview.needsFile(format)) {
+            return structured(structuredPreview.describeDownload(format));
+        }
+        if (!PREVIEW_TYPES.containsKey(format) && !structuredPreview.supports(format)) {
+            throw unsupported();
+        }
+        return preview(format, open(info));
+    }
+
+    private PreviewFile preview(String format, FileStorageService.FileResource file) {
+        MediaType type = PREVIEW_TYPES.get(format);
+        if (type == null) {
+            if (structuredPreview.needsFile(format)) {
+                return structured(structuredPreview.inspect(format, file.inputStream(), file.contentLength()));
+            }
+            try (InputStream ignored = file.inputStream()) {
+                if (structuredPreview.supports(format)) return structured(structuredPreview.describeDownload(format));
+                throw unsupported();
+            } catch (IOException ex) {
+                throw new BusinessException(ErrorCode.FILE_TEMPORARILY_UNAVAILABLE, "暂时无法读取文件");
+            }
+        }
         if (!UTF8_TEXT.equals(type)) {
-            return new PreviewFile(file.inputStream(), file.contentLength(), type, false);
+            return new PreviewFile(file.inputStream(), file.contentLength(), type, false, format);
         }
         try (InputStream content = file.inputStream()) {
             byte[] prefix = content.readNBytes(TEXT_PREVIEW_LIMIT + 1);
@@ -109,12 +160,31 @@ public class ResourcePreviewService {
                     length--;
                 }
             }
-            return new PreviewFile(new ByteArrayInputStream(prefix, 0, length), length, type, truncated);
+            return new PreviewFile(new ByteArrayInputStream(prefix, 0, length), length, type, truncated, format);
         } catch (IOException ex) {
             throw new BusinessException(ErrorCode.FILE_TEMPORARILY_UNAVAILABLE, "预览内容暂时无法读取");
         }
     }
 
-    public record PreviewFile(InputStream inputStream, long contentLength, MediaType mediaType, boolean truncated) {
+    private PreviewFile structured(StructuredFilePreviewService.Preview preview) {
+        try {
+            byte[] json = objectMapper.writeValueAsBytes(preview);
+            return new PreviewFile(new ByteArrayInputStream(json), json.length, STRUCTURED_PREVIEW,
+                    preview.truncated(), preview.format());
+        } catch (JsonProcessingException ex) {
+            throw new BusinessException(ErrorCode.SERVER_ERROR, "无法生成文件预览");
+        }
+    }
+
+    private static String normalizeFormat(String extension) {
+        return extension == null ? "" : extension.toLowerCase(Locale.ROOT);
+    }
+
+    private static BusinessException unsupported() {
+        return new BusinessException(ErrorCode.FILE_TYPE_NOT_ALLOWED, "此文件格式暂不支持在线预览，可下载原件查看");
+    }
+
+    public record PreviewFile(InputStream inputStream, long contentLength, MediaType mediaType, boolean truncated,
+                              String format) {
     }
 }

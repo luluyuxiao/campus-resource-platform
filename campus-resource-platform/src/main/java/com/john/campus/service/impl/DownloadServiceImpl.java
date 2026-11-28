@@ -120,7 +120,7 @@ public class DownloadServiceImpl implements DownloadService {
      * 下载量增量写 Redis Hash，不在本事务内直接 UPDATE resource.download_count。
      */
     @Override
-    public DownloadTicketVO createDownloadRecord(Long resourceId, String ip, String userAgent) {
+    public DownloadTicketVO createDownloadRecord(Long resourceId, String ip, String userAgent, Long expectedRevision) {
         Long userId = UserContextHolder.getRequiredUserId();
 
         // 限流检查前置，避免无效请求穿透到数据库。
@@ -128,6 +128,9 @@ public class DownloadServiceImpl implements DownloadService {
 
         if (resourceId == null || resourceId <= 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "资料 ID 不合法");
+        }
+        if (expectedRevision != null && expectedRevision < 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "资料版本不合法");
         }
 
         // 校验资料存在且可通过审核状态。
@@ -137,6 +140,9 @@ public class DownloadServiceImpl implements DownloadService {
         }
         if (!resource.isApproved()) {
             throw new BusinessException(ErrorCode.RESOURCE_STATUS_INVALID, "资料未审核通过或已下架，不可下载");
+        }
+        if (expectedRevision != null && resource.getRevision() != expectedRevision) {
+            throw new BusinessException(ErrorCode.RESOURCE_STATUS_INVALID, "资料已变化，请刷新后再下载");
         }
 
         // 校验物理文件存在且正常，防止下载记录指向已删除或缺失的文件。

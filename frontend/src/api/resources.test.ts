@@ -1,6 +1,6 @@
 import MockAdapter from 'axios-mock-adapter'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createResource, getResourceDetail, getResourcePreview } from './resources'
+import { createResource, getResourceDetail, getResourcePreview, getRestrictedOriginal } from './resources'
 import { httpClient } from '../utils/request'
 
 describe('resources api', () => {
@@ -46,16 +46,23 @@ describe('resources api', () => {
     })
   })
 
-  it.each([['owner', '/users/me/resources'], ['public', '/resources']] as const)('按 %s 作用域读取指定版本的二进制内容', async (scope, prefix) => {
+  it.each([['owner', '/users/me/resources'], ['public', '/resources'], ['review', '/admin/resources']] as const)('按 %s 作用域读取指定版本的二进制内容', async (scope, prefix) => {
     const blob = new Blob(['预览内容'])
     const { signal } = new AbortController()
     mock.onGet(`${prefix}/20001/preview`, { params: { revision: 9 } }).reply((config) => {
       expect(config.responseType).toBe('blob')
       expect(config.signal).toBe(signal)
-      return [200, blob, { 'Content-Type': 'text/plain;charset=UTF-8', 'X-Preview-Truncated': 'true' }]
+      return [200, blob, { 'Content-Type': 'text/plain;charset=UTF-8', 'X-Preview-Truncated': 'true', 'X-Preview-Format': 'txt' }]
     })
     await expect(getResourcePreview({ resourceId: 20001, revision: 9, title: '资料', scope }, signal))
-      .resolves.toEqual({ blob, contentType: 'text/plain', truncated: true })
+      .resolves.toEqual({ blob, contentType: 'text/plain', format: 'txt', truncated: true })
+  })
+
+  it.each([['owner', '/users/me/resources/20001/original-file'], ['review', '/admin/resources/20001/review-file']] as const)('按 %s 作用域下载指定版本原件', async (scope, path) => {
+    const blob = new Blob(['原始文件'])
+    mock.onGet(path, { params: { revision: 9 } }).reply(200, blob, { 'content-disposition': 'attachment; filename="file.ppt"' })
+    await expect(getRestrictedOriginal({ resourceId: 20001, revision: 9, title: '资料', scope }, new AbortController().signal))
+      .resolves.toEqual({ blob, fileName: 'file.ppt' })
   })
 
   it('应提交 JSON 请求体创建待审核资料', async () => {

@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -45,11 +46,15 @@ public class DownloadController {
     @PostMapping("/resources/{resourceId}/download-records")
     public ApiResponse<DownloadTicketVO> createDownloadRecord(
             @PathVariable Long resourceId,
+            @RequestParam(required = false) Long revision,
             HttpServletRequest request) {
         // Tomcat 只会为可信内网代理解析转发头；业务层统一读取解析后的 remoteAddr，不能再直接信任客户端请求头。
         String ip = request.getRemoteAddr();
         String userAgent = request.getHeader("User-Agent");
-        return ApiResponse.success(downloadService.createDownloadRecord(resourceId, ip, userAgent));
+        DownloadTicketVO ticket = revision == null
+                ? downloadService.createDownloadRecord(resourceId, ip, userAgent)
+                : downloadService.createDownloadRecord(resourceId, ip, userAgent, revision);
+        return ApiResponse.success(ticket);
     }
 
     /**

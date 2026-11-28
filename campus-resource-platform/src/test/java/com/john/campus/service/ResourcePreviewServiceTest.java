@@ -7,6 +7,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.john.campus.common.ErrorCode;
 import com.john.campus.common.LoginUser;
 import com.john.campus.common.UserContextHolder;
@@ -25,6 +26,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.MediaType;
 
@@ -38,6 +40,9 @@ class ResourcePreviewServiceTest {
     @Mock private FileAvailabilityService availability;
     @Mock private FileStorageService storage;
     @Mock private DownloadRateLimiter limiter;
+    @Mock private AuditService audit;
+    @Spy private StructuredFilePreviewService structuredPreview = new StructuredFilePreviewService();
+    @Spy private ObjectMapper objectMapper = new ObjectMapper();
     @InjectMocks private ResourcePreviewService previews;
 
     @AfterEach
@@ -155,8 +160,56 @@ class ResourcePreviewServiceTest {
     void unsupportedFormatDoesNotOpenStorage() {
         arrangeResource(Resource.STATUS_APPROVED);
         login(8L);
-        arrangeFile("docx");
+        arrangeFile("exe");
         assertError(ErrorCode.FILE_TYPE_NOT_ALLOWED, () -> previews.loadPublic(1L, 2L, IP));
+        verifyNoInteractions(availability, storage);
+    }
+
+    @Test
+    void ownerCanDownloadOwnPendingOriginalAndCannotUseAnotherUsersRoute() throws IOException {
+        arrangeResource(Resource.STATUS_PENDING_REVIEW);
+        login(8L);
+        assertError(ErrorCode.RESOURCE_NOT_FOUND, () -> previews.loadOwnedOriginal(1L, 2L, IP));
+        verifyNoInteractions(files, availability, storage);
+        login(7L);
+        assertError(ErrorCode.RESOURCE_STATUS_INVALID, () -> previews.loadOwnedOriginal(1L, 0L, IP));
+        FileInfo file = arrangeFile("doc");
+        file.setOriginalName("笔记.doc");
+        byte[] body = {1, 2, 3};
+        arrangeBytes(file, body);
+        var original = previews.loadOwnedOriginal(1L, 2L, IP);
+        assertThat(original.originalName()).isEqualTo("笔记.doc");
+        try (var stream = original.inputStream()) {
+            assertThat(stream.readAllBytes()).isEqualTo(body);
+        }
+    }
+
+    @Test
+    void reviewUsesReviewAuthorizationAndExactRevisionForTheSameStructuredPreview() throws IOException {
+        byte[] body = StructuredFilePreviewServiceTest.RAR5;
+        var denied = new BusinessException(ErrorCode.FORBIDDEN);
+        when(audit.loadReviewFile(1L, 3L)).thenThrow(denied);
+        assertError(ErrorCode.FORBIDDEN, () -> previews.loadReview(1L, 3L));
+        when(audit.loadReviewFile(1L, 2L)).thenReturn(new AuditService.ReviewFileInfo(
+                new ByteArrayInputStream(body), "课程资料.rar", "rar", body.length));
+        var preview = previews.loadReview(1L, 2L);
+        assertThat(preview.mediaType().toString()).isEqualTo("application/vnd.campushub.preview+json");
+        assertThat(preview.format()).isEqualTo("rar");
+        try (var content = preview.inputStream()) {
+            assertThat(objectMapper.readTree(content).at("/entries/0/name").asText()).isEqualTo("课程笔记.txt");
+        }
+        verifyNoInteractions(resources, files, availability, storage);
+    }
+
+    @Test
+    void legacyOfficeFormatProvidesAFormatSpecificFallbackWithoutReadingBinary() throws IOException {
+        arrangeResource(Resource.STATUS_APPROVED);
+        login(8L);
+        arrangeFile("doc");
+        var preview = previews.loadPublic(1L, 2L, IP);
+        try (var content = preview.inputStream()) {
+            assertThat(objectMapper.readTree(content).get("message").asText()).contains("旧版 Word", "DOCX");
+        }
         verifyNoInteractions(availability, storage);
     }
 

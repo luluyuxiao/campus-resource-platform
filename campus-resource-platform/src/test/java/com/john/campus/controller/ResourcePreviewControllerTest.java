@@ -40,8 +40,9 @@ class ResourcePreviewControllerTest {
     @MockitoBean private StringRedisTemplate redis;
 
     @ParameterizedTest
-    @ValueSource(strings = {"/api/v1/resources/1/preview", "/api/v1/users/me/resources/1/preview"})
-    void bothRoutesRequireLogin(String path) throws Exception {
+    @ValueSource(strings = {"/api/v1/resources/1/preview", "/api/v1/users/me/resources/1/preview",
+            "/api/v1/admin/resources/1/preview", "/api/v1/users/me/resources/1/original-file"})
+    void fileRoutesRequireLogin(String path) throws Exception {
         mvc.perform(get(path).param("revision", "2")).andExpect(status().isUnauthorized());
         verifyNoInteractions(previews);
     }
@@ -54,7 +55,7 @@ class ResourcePreviewControllerTest {
         when(redis.hasKey(anyString())).thenReturn(false);
         byte[] bytes = "文件内容".getBytes(StandardCharsets.UTF_8);
         var type = new MediaType(MediaType.TEXT_PLAIN, StandardCharsets.UTF_8);
-        var file = new PreviewFile(new ByteArrayInputStream(bytes), bytes.length, type, true);
+        var file = new PreviewFile(new ByteArrayInputStream(bytes), bytes.length, type, true, "txt");
         String path;
         if (owner) {
             path = "/api/v1/users/me/resources/1/preview";
@@ -73,6 +74,7 @@ class ResourcePreviewControllerTest {
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store, private"))
                 .andExpect(header().string("X-Content-Type-Options", "nosniff"))
                 .andExpect(header().string("Content-Security-Policy", "sandbox"))
+                .andExpect(header().string("X-Preview-Format", "txt"))
                 .andExpect(header().string("X-Preview-Truncated", "true"));
     }
 }

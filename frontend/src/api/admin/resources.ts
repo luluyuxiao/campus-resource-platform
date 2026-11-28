@@ -8,25 +8,11 @@ import type {
   PendingReviewResource,
   RejectResourceRequest,
 } from '../../types/audit'
-import { getDownloadFileName } from '../../utils/file-download'
-import { authenticatedRequest, request } from '../../utils/request'
+import { request } from '../../utils/request'
 
 /** 查询管理员待审核队列；管理员权限仍由后端作为最终边界。 */
 export function getPendingReviews(params: PendingReviewQuery): Promise<PageResult<PendingReviewResource>> {
   return request.get<PageResult<PendingReviewResource>>('/admin/resources/pending-reviews', { params })
-}
-
-export async function getReviewFile(resourceId: number, revision: number, signal: AbortSignal) {
-  const { data, headers } = await authenticatedRequest<Blob>({
-    method: 'GET', url: `/admin/resources/${resourceId}/review-file`, params: { revision }, responseType: 'blob', signal,
-  })
-  const disposition = typeof headers['content-disposition'] === 'string' ? headers['content-disposition'] : ''
-  const contentType = typeof headers['content-type'] === 'string' ? headers['content-type'].split(';')[0] : ''
-  return {
-    blob: data,
-    fileName: getDownloadFileName(disposition),
-    previewType: /^inline\b/i.test(disposition) ? contentType : '',
-  }
 }
 
 /** 查询指定资料的审核流水；本任务只读，不包含任何状态流转操作。 */

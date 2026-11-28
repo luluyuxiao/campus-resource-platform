@@ -43,6 +43,7 @@
 
 - 仓库 README 将现有应用标为作者独立设计开发。根目录未声明项目级 `LICENSE`，POM 项目许可字段为空。第一阶段的状态机、前端界面、迁移和一致性逻辑为本仓库新实现，沿用已有的鉴权、文件、MyBatis、Redis 和 Vue 接入。
 - 新增 `pdfjs-dist` 6.5.438，锁文件及安装包均标为 Apache-2.0。Vite 将 PDF Worker、字体、Adobe CMap、图像解码资源和随包许可证一起发布。锁文件中的可选 Node Canvas 平台包及传递依赖许可独立记录，浏览器通过 DOM Canvas 绘制。 [PDF.js 源仓库](https://github.com/mozilla/pdf.js) · [npm 版本元数据](https://registry.npmjs.org/pdfjs-dist/6.5.438)
+- RAR4/5 目录读取使用 `com.github.junrar:junrar:8.1.2`，受 UnRAR 定制许可约束。项目仅调用读取接口，未复制解析源码。许可证随 Spring Boot JAR 打包，RAR 压缩算法的复刻受许可限制。Office 正文与目录提取使用 JDK ZIP 和 XML API，按 ECMA-376 中的部件和关系实现。 [Maven Central](https://central.sonatype.com/artifact/com.github.junrar/junrar/8.1.2) · [Junrar 许可证](https://github.com/junrar/junrar/blob/v8.1.2/LICENSE) · [ECMA-376](https://ecma-international.org/publications-and-standards/standards/ecma-376/)
 - 后续准入按实际制品锁定版本并核对直接和传递依赖、镜像来源及 NOTICE。MinIO 社区服务源码为 AGPLv3，官方说明社区版按源码分发。RabbitMQ 服务端为 MPL 2.0。Elastic 默认分发版采用 ELv2，包括源代码许可在内的差异以官方说明为准。Grafana 核心采用 AGPLv3。 [MinIO](https://github.com/minio/minio) · [RabbitMQ](https://www.rabbitmq.com/) · [Elastic](https://www.elastic.co/pricing/faq/licensing) · [Grafana](https://grafana.com/licensing/)
 - Apache Tika、Prometheus 和 Apache JMeter 上游仓库使用 Apache-2.0。接入时仍按选用的发布物核对打包依赖及附带声明。 [Tika](https://github.com/apache/tika/blob/main/LICENSE.txt) · [Prometheus](https://github.com/prometheus/prometheus/blob/main/LICENSE) · [JMeter](https://github.com/apache/jmeter/blob/master/LICENSE)
 - 每个阶段关联 API、架构、数据库变更、测试证据与迁移回滚步骤。第一阶段的运行与发布验收另见当期测试报告。现有 2026-10-28 压测属于旧提交，不纳入本阶段的性能结论。

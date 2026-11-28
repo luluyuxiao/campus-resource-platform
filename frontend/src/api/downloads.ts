@@ -3,16 +3,17 @@ import { getDownloadFileName } from '../utils/file-download'
 import { authenticatedRequest, request } from '../utils/request'
 
 /** 第一步仅创建下载记录，由后端执行限流、去重和下载量统计。 */
-export function createDownloadRecord(resourceId: number): Promise<DownloadRecordResult> {
-  return request.post<DownloadRecordResult>(`/resources/${resourceId}/download-records`)
+export function createDownloadRecord(resourceId: number, revision?: number, signal?: AbortSignal): Promise<DownloadRecordResult> {
+  return request.post<DownloadRecordResult>(`/resources/${resourceId}/download-records`, undefined, { params: { revision }, signal })
 }
 
 /** 第二步按下载记录请求二进制流，不能使用普通 JSON 解包请求层。 */
-export async function downloadFile(downloadRecordId: number, downloadTicket: string): Promise<DownloadFileResult> {
+export async function downloadFile(downloadRecordId: number, downloadTicket: string, signal?: AbortSignal): Promise<DownloadFileResult> {
   const response = await authenticatedRequest<Blob>({
     method: 'GET',
     url: `/download-records/${downloadRecordId}/file`,
     responseType: 'blob',
+    signal,
     // 票据不进入 URL，避免被浏览器历史、代理日志或 Referer 记录。
     headers: { 'X-Download-Ticket': downloadTicket },
   })

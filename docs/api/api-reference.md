@@ -368,10 +368,24 @@
 | --- | --- | --- |
 | GET | `/api/v1/resources/{resourceId}/preview?revision={revision}` | 登录后预览已审核通过的资料。资料未公开或不存在时返回 `40401`。 |
 | GET | `/api/v1/users/me/resources/{resourceId}/preview?revision={revision}` | 仅上传者可以预览自己的资料，包括待审、拒绝和下架状态。已删除的资料不可预览，非所有者返回 `40401`。 |
+| GET | `/api/v1/admin/resources/{resourceId}/preview?revision={revision}` | 当前管理员预览待审版本。审核原件通过既有 `review-file` 接口取得。 |
+| GET | `/api/v1/users/me/resources/{resourceId}/original-file?revision={revision}` | 上传者下载自己未删除资料的对应版本，响应为二进制附件。 |
 
-`revision` 为必填参数，取自公开详情或「我的上传」。版本变更时返回 `40901`，刷新列表或详情后可重试。成功响应为 PDF、PNG、JPEG 或 UTF-8 纯文本字节，其中 Markdown 以原文显示。文本较长时截到 256 KiB 内的完整字符处，`X-Preview-Truncated: true` 表示只返回了部分内容。其他格式返回 `41501`，可从原下载入口获取。
+预览的 `revision` 为必填参数，取自搜索、公开详情、个人上传列表或审核队列。版本变更时返回 `40901`，刷新后可重试。响应使用 `X-Preview-Format` 标明扩展名，`X-Preview-Truncated: true` 表示当前只提供部分内容。
 
-响应使用 `Cache-Control: no-store, private`、`X-Content-Type-Options: nosniff` 和沙箱策略。预览与下载共用按用户和 IP 计的限流额度，超限返回 `42901`。预览不生成下载记录或票据，不增加下载量。
+| 文件类型 | 预览内容 |
+| --- | --- |
+| PDF、PNG、JPEG | PDF 翻页或图片展示。 |
+| TXT、Markdown | UTF-8 原文，最多 256 KiB，截断保留完整字符。 |
+| DOCX | Word 正文文字，便于快速阅读。 |
+| PPTX | 按放映顺序逐页提取文字，最多 30 页。 |
+| XLSX | 工作表名称，最多 30 项。 |
+| ZIP、单卷 RAR4/5 | 文件名、目录及声明的大小，最多 200 项。 |
+| DOC、PPT、XLS、7Z | 显示适用的下载提示。 |
+
+Office 和压缩包使用 `application/vnd.campushub.preview+json`。对象包含 `format`、`sections`（`title`、`text`）、`entries`（`name`、`size`、`directory`）、`truncated` 和可空 `message`。加密、分卷、损坏或超限文件可能只返回提示。其他格式返回 `41501`。
+
+响应使用 `Cache-Control: no-store, private`、`X-Content-Type-Options: nosniff` 和沙箱策略。公开和所有者预览共用按用户和 IP 计的传输限流。预览与所有者取原件不增加公开下载量。公开预览中的「下载原文件」使用既有下载票据，可向创建下载记录接口传入 `revision`，版本过期时在写下载记录前返回 `40901`。
 
 ### 4.1 获取公开资料详情
 
@@ -1235,7 +1249,7 @@ GET /api/v1/admin/resources/20001/audit-records
 | --- | --- | --- | --- |
 | `resourceId` | long | 是 | 资料 ID |
 
-请求体为空，客户端 IP 和 User-Agent 由服务端从请求上下文提取。
+请求体为空。查询参数 `revision` 可用于下载刚才预览的资料版本。传入过期版本时返回 `40901`。客户端 IP 和 User-Agent 由服务端从请求上下文提取。
 
 请求示例：
 

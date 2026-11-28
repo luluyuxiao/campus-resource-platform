@@ -38,10 +38,24 @@ class DownloadControllerTest {
         when(downloadService.createDownloadRecord(1L, "198.51.100.20", "test-agent"))
                 .thenReturn(new DownloadTicketVO(1L, "ticket", 1L, 2L, "/download", 60L, true));
 
-        controller.createDownloadRecord(1L, request);
+        controller.createDownloadRecord(1L, null, request);
 
         // 伪造代理头不能改变传给限流与审计服务的客户端地址。
         verify(downloadService).createDownloadRecord(1L, "198.51.100.20", "test-agent");
+    }
+
+    @Test
+    void createDownloadRecordPassesExactPreviewRevision() {
+        DownloadController controller = new DownloadController(downloadService);
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setRemoteAddr("198.51.100.20");
+        request.addHeader("User-Agent", "test-agent");
+        when(downloadService.createDownloadRecord(1L, "198.51.100.20", "test-agent", 0L))
+                .thenReturn(new DownloadTicketVO(1L, "ticket", 1L, 2L, "/download", 60L, true));
+
+        controller.createDownloadRecord(1L, 0L, request);
+
+        verify(downloadService).createDownloadRecord(1L, "198.51.100.20", "test-agent", 0L);
     }
 
     @Test

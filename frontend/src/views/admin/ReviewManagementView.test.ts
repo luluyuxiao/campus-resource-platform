@@ -2,7 +2,8 @@ import ElementPlus from 'element-plus'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { approveResource, getAuditRecords, getPendingReviews, getReviewFile, rejectResource } from '../../api/admin/resources'
+import { approveResource, getAuditRecords, getPendingReviews, rejectResource } from '../../api/admin/resources'
+import { getResourcePreview } from '../../api/resources'
 import { session } from '../../state/session'
 import { ApiBusinessError } from '../../utils/request'
 import ReviewManagementView from './ReviewManagementView.vue'
@@ -13,7 +14,8 @@ vi.mock('element-plus', async () => {
   const actual = await vi.importActual<typeof import('element-plus')>('element-plus')
   return { ...actual, ElMessage: { success: vi.fn() }, ElMessageBox: { confirm } }
 })
-vi.mock('../../api/admin/resources', () => ({ approveResource: vi.fn(), getAuditRecords: vi.fn(), getPendingReviews: vi.fn(), getReviewFile: vi.fn(), rejectResource: vi.fn() }))
+vi.mock('../../api/admin/resources', () => ({ approveResource: vi.fn(), getAuditRecords: vi.fn(), getPendingReviews: vi.fn(), rejectResource: vi.fn() }))
+vi.mock('../../api/resources', () => ({ getResourcePreview: vi.fn() }))
 
 const dialogStub = {
   props: ['modelValue'],
@@ -54,21 +56,21 @@ describe('ReviewManagementView', () => {
   it('以纯文本预览审核文件，并提供原件下载', async () => {
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/admin/reviews', component: ReviewManagementView }] })
     await router.push('/admin/reviews')
-    vi.mocked(getReviewFile).mockResolvedValue({
-      blob: new Blob(['<b>原文</b>'], { type: 'text/plain' }), fileName: '资料.txt', previewType: 'text/plain',
+    vi.mocked(getResourcePreview).mockResolvedValue({
+      blob: new Blob(['<b>原文</b>'], { type: 'text/plain' }), format: 'txt', contentType: 'text/plain', truncated: false,
     })
     const wrapper = mount(ReviewManagementView, { global: { plugins: [ElementPlus, router], stubs: { ElDialog: dialogStub } } })
     await flushPromises()
     await wrapper.get('[data-test="review-file-20001"]').trigger('click')
     await flushPromises()
-    expect(getReviewFile).toHaveBeenCalledWith(20001, 2, expect.any(AbortSignal))
-    const preview = wrapper.get('[data-test="review-file-text"]')
+    expect(getResourcePreview).toHaveBeenCalledWith({ resourceId: 20001, revision: 2, title: '数据结构期末复习提纲', scope: 'review' }, expect.any(AbortSignal))
+    const preview = wrapper.get('.resource-preview__text')
     expect(preview.text()).toBe('<b>原文</b>')
     expect(preview.find('b').exists()).toBe(false)
-    expect(wrapper.get('[data-test="download-review-file"]').text()).toContain('下载原文件')
+    expect(wrapper.get('[data-test="download-preview-original"]').text()).toContain('下载原文件')
     session.clearSession()
     await flushPromises()
-    expect(wrapper.find('[data-test="download-review-file"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="download-preview-original"]').exists()).toBe(false)
     wrapper.unmount()
   })
 

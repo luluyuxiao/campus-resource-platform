@@ -1,5 +1,8 @@
 import type { CreateResourceRequest, CreateResourceResult, MyResourceEdit, ResourceDetail, ResourcePreviewTarget, UpdateResourceRequest } from '../types/resource'
 import { authenticatedRequest, request } from '../utils/request'
+import { getDownloadFileName } from '../utils/file-download'
+
+const previewPaths = { public: '/resources', owner: '/users/me/resources', review: '/admin/resources' }
 
 /** 获取公开资料详情；后端仅允许读取 APPROVED 资料。 */
 export function getResourceDetail(resourceId: number): Promise<ResourceDetail> {
@@ -24,19 +27,33 @@ export function deleteMyResource(resourceId: number, revision: number): Promise<
 }
 
 export async function getResourcePreview(target: ResourcePreviewTarget, signal: AbortSignal) {
-  const prefix = target.scope === 'owner' ? '/users/me/resources' : '/resources'
   const response = await authenticatedRequest<Blob>({
     method: 'GET',
-    url: `${prefix}/${target.resourceId}/preview`,
+    url: `${previewPaths[target.scope]}/${target.resourceId}/preview`,
     params: { revision: target.revision },
     responseType: 'blob',
     signal,
   })
   const headers = Object.fromEntries(Object.entries(response.headers).map(([name, value]) => [name.toLowerCase(), value]))
   const type = headers['content-type']
+  const format = headers['x-preview-format']
   return {
     blob: response.data,
     contentType: typeof type === 'string' ? type.split(';', 1)[0]?.trim().toLowerCase() : undefined,
+    format: typeof format === 'string' ? format : undefined,
     truncated: headers['x-preview-truncated'] === 'true',
   }
+}
+
+export async function getRestrictedOriginal(target: ResourcePreviewTarget, signal: AbortSignal) {
+  const action = target.scope === 'review' ? 'review-file' : 'original-file'
+  const { data, headers } = await authenticatedRequest<Blob>({
+    method: 'GET',
+    url: `${previewPaths[target.scope]}/${target.resourceId}/${action}`,
+    params: { revision: target.revision },
+    responseType: 'blob',
+    signal,
+  })
+  const disposition = headers['content-disposition']
+  return { blob: data, fileName: getDownloadFileName(typeof disposition === 'string' ? disposition : undefined) }
 }

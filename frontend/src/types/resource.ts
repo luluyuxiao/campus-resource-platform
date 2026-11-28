@@ -22,7 +22,15 @@ export interface ResourcePreviewTarget {
   resourceId: number
   revision: number
   title: string
-  scope: 'public' | 'owner'
+  scope: 'public' | 'owner' | 'review'
+}
+
+export interface StructuredResourcePreview {
+  format: string
+  sections: { title: string; text: string }[]
+  entries: { name: string; size: number | null; directory: boolean }[]
+  truncated: boolean
+  message: string | null
 }
 
 /** 已完成文件上传后，用 fileId 创建待审核资料的请求体。 */

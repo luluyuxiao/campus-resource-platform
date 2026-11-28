@@ -114,6 +114,14 @@ class DownloadServiceImplTest {
     }
 
     @Test
+    void stalePreviewCannotCreateDownloadRecordOrIncreaseCount() {
+        assertThatThrownBy(() -> downloadService.createDownloadRecord(100L, "127.0.0.1", "JUnit", 9L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("code").isEqualTo(ErrorCode.RESOURCE_STATUS_INVALID.getCode());
+        org.mockito.Mockito.verifyNoInteractions(fileInfoMapper, downloadRecordMapper, stringRedisTemplate, rankingService);
+    }
+
+    @Test
     void repeatedDownloadShouldNotRecordHeatAgain() {
         when(stringRedisTemplate.execute(any(RedisScript.class), eq(COUNT_KEYS), eq("600"), eq("100")))
                 .thenReturn(0L);

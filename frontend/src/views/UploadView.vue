@@ -28,6 +28,7 @@ const originalFileId = ref<number | null>(null)
 const formError = ref('')
 const formLoading = ref(false)
 const isEditing = computed(() => props.editResourceId !== undefined)
+const fileInputDisabled = computed(() => processing.value || submitting.value || (isEditing.value && editRevision.value === null))
 
 /** 资料创建前的必填项由前端快速提示，后端仍负责最终参数和业务校验。 */
 const canSubmitResource = computed(() => fileId.value !== null
@@ -190,7 +191,20 @@ onMounted(() => {
       <template #header>{{ isEditing ? '编辑资料' : '上传文件' }}</template>
       <el-alert v-if="formError" type="error" :title="formError" :closable="false" show-icon />
       <p v-if="isEditing" class="description">可保留或替换当前文件。提交后资料重新进入审核，审核期间暂不公开。</p>
-      <input data-test="file-input" type="file" :disabled="processing || submitting || (isEditing && editRevision === null)" @change="handleFileChange" />
+      <div class="upload-view__picker" :class="{ 'is-busy': fileInputDisabled }">
+        <label class="upload-view__picker-label">
+          <span>{{ selectedFile ? '重新选择' : isEditing ? '替换文件' : '选择文件' }}</span>
+          <input
+            data-test="file-input"
+            type="file"
+            accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.rar,.zip,.7z,.jpg,.jpeg,.png,.txt,.md"
+            aria-describedby="upload-file-formats"
+            :disabled="fileInputDisabled"
+            @change="handleFileChange"
+          />
+        </label>
+        <p id="upload-file-formats" class="upload-view__formats">支持 PDF、Office 文档、图片、文本和 ZIP、RAR、7Z 压缩包。</p>
+      </div>
       <el-button v-if="isEditing && selectedFile" text :disabled="processing || submitting" @click="keepOriginalFile">保留原文件</el-button>
 
       <div v-if="selectedFile" class="upload-view__progress">
@@ -230,3 +244,17 @@ onMounted(() => {
     </el-card>
   </section>
 </template>
+
+<style scoped>
+.upload-view__picker { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-block: 14px; padding: 16px; border: 1px solid #e2e9f2; border-radius: 16px; background: #f3f6fa; }
+.upload-view__picker-label { position: relative; display: inline-flex; min-height: 42px; align-items: center; padding-inline: 17px; border-radius: 22px; background: #2262ac; color: white; font-size: 0.9rem; font-weight: 600; cursor: pointer; }
+.upload-view__picker-label:focus-within { outline: 2px solid #2262ac; outline-offset: 3px; }
+.upload-view__picker-label input { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+.upload-view__picker.is-busy .upload-view__picker-label { background: #4e6077; cursor: default; }
+.upload-view__formats { flex: 1 1 15rem; margin: 0; color: #4d5c70; font-size: 0.83rem; line-height: 1.6; }
+@media (prefers-reduced-motion: no-preference) {
+  .upload-view__picker-label { transition: background-color 140ms, transform 140ms; }
+  .upload-view__picker:not(.is-busy) .upload-view__picker-label:hover { background: #19528f; }
+  .upload-view__picker:not(.is-busy) .upload-view__picker-label:active { transform: scale(0.97); }
+}
+</style>

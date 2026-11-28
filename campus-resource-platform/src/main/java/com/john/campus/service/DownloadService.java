@@ -20,7 +20,11 @@ public interface DownloadService {
      * @param userAgent  客户端 User-Agent，可为空，用于审计
      * @return 下载凭证，含 downloadRecordId、downloadUrl 和本次是否计入下载量
      */
-    DownloadTicketVO createDownloadRecord(Long resourceId, String ip, String userAgent);
+    default DownloadTicketVO createDownloadRecord(Long resourceId, String ip, String userAgent) {
+        return createDownloadRecord(resourceId, ip, userAgent, null);
+    }
+
+    DownloadTicketVO createDownloadRecord(Long resourceId, String ip, String userAgent, Long expectedRevision);
 
     /**
      * 按下载记录 ID 读取文件流，校验记录归属后定位物理文件并返回输入流及元数据。
