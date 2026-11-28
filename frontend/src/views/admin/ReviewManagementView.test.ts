@@ -2,7 +2,7 @@ import ElementPlus from 'element-plus'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { approveResource, getAuditRecords, getPendingReviews, rejectResource } from '../../api/admin/resources'
+import { approveResource, getAuditRecords, getPendingReviews, getReviewFile, rejectResource } from '../../api/admin/resources'
 import { session } from '../../state/session'
 import { ApiBusinessError } from '../../utils/request'
 import ReviewManagementView from './ReviewManagementView.vue'
@@ -13,7 +13,7 @@ vi.mock('element-plus', async () => {
   const actual = await vi.importActual<typeof import('element-plus')>('element-plus')
   return { ...actual, ElMessage: { success: vi.fn() }, ElMessageBox: { confirm } }
 })
-vi.mock('../../api/admin/resources', () => ({ approveResource: vi.fn(), getAuditRecords: vi.fn(), getPendingReviews: vi.fn(), rejectResource: vi.fn() }))
+vi.mock('../../api/admin/resources', () => ({ approveResource: vi.fn(), getAuditRecords: vi.fn(), getPendingReviews: vi.fn(), getReviewFile: vi.fn(), rejectResource: vi.fn() }))
 
 const dialogStub = {
   props: ['modelValue'],
@@ -25,7 +25,7 @@ describe('ReviewManagementView', () => {
   beforeEach(() => {
     session.setSession('admin-page-token', { userId: 90001, username: 'admin', nickname: '管理员', email: null, role: 2, status: 1 })
     vi.mocked(getPendingReviews).mockResolvedValue({
-      records: [{ resourceId: 20001, title: '数据结构期末复习提纲', description: '重点内容', categoryId: 10, courseName: '数据结构', resourceType: 2, tags: ['复习'], fileId: 30001, uploaderId: 10001, status: 0, createdAt: '2026-07-02T10:00:00' }],
+      records: [{ resourceId: 20001, revision: 2, title: '数据结构期末复习提纲', description: '重点内容', categoryId: 10, courseName: '数据结构', resourceType: 2, tags: ['复习'], fileId: 30001, uploaderId: 10001, status: 0, createdAt: '2026-07-02T10:00:00' }],
       pageNo: 1, pageSize: 10, total: 1, pages: 1,
     })
     vi.mocked(getAuditRecords).mockResolvedValue([{ auditRecordId: 50001, resourceId: 20001, auditorId: 90001, actionType: 1, beforeStatus: 0, afterStatus: 1, auditReason: '资料完整', createdAt: '2026-07-02T11:00:00' }])
@@ -51,6 +51,27 @@ describe('ReviewManagementView', () => {
     expect(getAuditRecords).toHaveBeenCalledWith(20001)
   })
 
+  it('以纯文本预览审核文件，并提供原件下载', async () => {
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/admin/reviews', component: ReviewManagementView }] })
+    await router.push('/admin/reviews')
+    vi.mocked(getReviewFile).mockResolvedValue({
+      blob: new Blob(['<b>原文</b>'], { type: 'text/plain' }), fileName: '资料.txt', previewType: 'text/plain',
+    })
+    const wrapper = mount(ReviewManagementView, { global: { plugins: [ElementPlus, router], stubs: { ElDialog: dialogStub } } })
+    await flushPromises()
+    await wrapper.get('[data-test="review-file-20001"]').trigger('click')
+    await flushPromises()
+    expect(getReviewFile).toHaveBeenCalledWith(20001, 2, expect.any(AbortSignal))
+    const preview = wrapper.get('[data-test="review-file-text"]')
+    expect(preview.text()).toBe('<b>原文</b>')
+    expect(preview.find('b').exists()).toBe(false)
+    expect(wrapper.get('[data-test="download-review-file"]').text()).toContain('下载原文件')
+    session.clearSession()
+    await flushPromises()
+    expect(wrapper.find('[data-test="download-review-file"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('应二次确认后审核通过，并在后端返回冲突时展示原始错误', async () => {
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/admin/reviews', name: 'admin-reviews', component: ReviewManagementView }, { path: '/login', name: 'login', component: { template: '<div>登录</div>' } }] })
     await router.push('/admin/reviews')
@@ -61,7 +82,7 @@ describe('ReviewManagementView', () => {
     await flushPromises()
 
     expect(confirm).toHaveBeenCalled()
-    expect(approveResource).toHaveBeenCalledWith(20001, {})
+    expect(approveResource).toHaveBeenCalledWith(20001, { revision: 2 })
 
     vi.mocked(approveResource).mockRejectedValueOnce(new ApiBusinessError(40901, '当前状态不是待审核'))
     await wrapper.get('[data-test="approve-20001"]').trigger('click')
@@ -84,6 +105,6 @@ describe('ReviewManagementView', () => {
     await wrapper.get('[data-test="reject-reason"]').setValue('请补充实验截图')
     await wrapper.get('[data-test="reject-submit"]').trigger('click')
     await flushPromises()
-    expect(rejectResource).toHaveBeenCalledWith(20001, { rejectReason: '请补充实验截图' })
+    expect(rejectResource).toHaveBeenCalledWith(20001, { rejectReason: '请补充实验截图', revision: 2 })
   })
 })

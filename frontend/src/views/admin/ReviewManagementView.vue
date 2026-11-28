@@ -1,15 +1,17 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
-import { approveResource, getAuditRecords, getPendingReviews, rejectResource } from '../../api/admin/resources'
+import { approveResource, getAuditRecords, getPendingReviews, getReviewFile, rejectResource } from '../../api/admin/resources'
 import { session } from '../../state/session'
 import type { AuditRecordItem, PendingReviewQuery, PendingReviewResource } from '../../types/audit'
 import type { PageResult } from '../../types/api'
 import { getResourceTypeLabel } from '../../types/enums'
+import { saveDownloadBlob } from '../../utils/file-download'
 import { formatDateTime } from '../../utils/format'
 
 const router = useRouter()
+const ReviewPdfPreview = defineAsyncComponent(() => import('../../components/ReviewPdfPreview.vue'))
 const filters = ref<PendingReviewQuery>({ pageNo: 1, pageSize: 10 })
 const result = ref<PageResult<PendingReviewResource>>({ records: [], pageNo: 1, pageSize: 10, total: 0, pages: 0 })
 const loading = ref(false)
@@ -24,6 +26,64 @@ const rejectDialogVisible = ref(false)
 const rejectReason = ref('')
 const rejectValidationMessage = ref('')
 const rejectingResource = ref<PendingReviewResource | null>(null)
+const fileDialogVisible = ref(false)
+const reviewFile = ref<Awaited<ReturnType<typeof getReviewFile>> | null>(null)
+const fileLoading = ref(false)
+const fileError = ref('')
+const previewUrl = ref('')
+const previewText = ref('')
+const textPreviewBytes = 128 * 1024
+let fileRequest: AbortController | undefined
+let fileSession: ReturnType<typeof session.snapshot> | undefined
+
+function clearReviewFile() {
+  fileRequest?.abort()
+  fileRequest = undefined
+  fileSession = undefined
+  if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
+  previewUrl.value = ''
+  previewText.value = ''
+  reviewFile.value = null
+}
+
+async function openReviewFile(resource: PendingReviewResource) {
+  clearReviewFile()
+  const controller = new AbortController()
+  const expectedSession = session.snapshot()
+  fileSession = expectedSession
+  fileRequest = controller
+  fileDialogVisible.value = true
+  fileLoading.value = true
+  fileError.value = ''
+  try {
+    const file = await getReviewFile(resource.resourceId, resource.revision, controller.signal)
+    const text = file.previewType === 'text/plain' ? await file.blob.slice(0, textPreviewBytes).text() : ''
+    if (controller.signal.aborted || !session.matches(expectedSession, false)) return
+    previewText.value = text
+    if (['image/jpeg', 'image/png'].includes(file.previewType)) {
+      previewUrl.value = URL.createObjectURL(file.blob.slice(0, file.blob.size, file.previewType))
+    }
+    reviewFile.value = file
+  } catch (error) {
+    if (!controller.signal.aborted) fileError.value = error instanceof Error ? error.message : '审核文件读取失败'
+  } finally {
+    if (fileRequest === controller) fileLoading.value = false
+  }
+}
+
+function downloadReviewFile() {
+  if (reviewFile.value && fileSession && session.matches(fileSession, false) && !session.logoutPending.value) {
+    saveDownloadBlob(reviewFile.value.blob, reviewFile.value.fileName)
+  }
+}
+
+watch([session.generation, () => session.currentUser.value?.role, session.logoutPending], ([generation, role, loggingOut]) => {
+  if (fileSession && (generation !== fileSession.generation || loggingOut || role !== 2)) {
+    fileDialogVisible.value = false
+    clearReviewFile()
+  }
+})
+onBeforeUnmount(clearReviewFile)
 
 /** 本页先做最小入口提示，完整游客/普通用户路由守卫统一留到 T42 收口。 */
 async function ensureAdmin(): Promise<boolean> {
@@ -110,7 +170,9 @@ async function approvePendingResource(resource: PendingReviewResource) {
   }
 
   try {
-    await ElMessageBox.confirm(`确认审核通过“${resource.title}”吗？`, '确认审核通过', { type: 'warning' })
+    await ElMessageBox.confirm(`确认审核通过“${resource.title}”吗？`, '确认审核通过', {
+      type: 'warning', confirmButtonText: '通过', cancelButtonText: '取消',
+    })
   } catch {
     return
   }
@@ -119,7 +181,7 @@ async function approvePendingResource(resource: PendingReviewResource) {
   errorMessage.value = ''
 
   try {
-    await approveResource(resource.resourceId, {})
+    await approveResource(resource.resourceId, { revision: resource.revision })
     await refreshAfterAction('审核已通过，资料已移出待审核列表。')
   } catch (error) {
     // 包括 40901 状态冲突在内的后端业务消息由统一请求层原样保留。
@@ -151,7 +213,9 @@ async function submitReject() {
   }
 
   try {
-    await ElMessageBox.confirm(`确认拒绝“${resource.title}”吗？`, '确认审核拒绝', { type: 'warning' })
+    await ElMessageBox.confirm(`确认拒绝“${resource.title}”吗？`, '确认审核拒绝', {
+      type: 'warning', confirmButtonText: '拒绝', cancelButtonText: '取消',
+    })
   } catch {
     return
   }
@@ -161,7 +225,7 @@ async function submitReject() {
   errorMessage.value = ''
 
   try {
-    await rejectResource(resource.resourceId, { rejectReason: reason })
+    await rejectResource(resource.resourceId, { rejectReason: reason, revision: resource.revision })
     rejectDialogVisible.value = false
     await refreshAfterAction('资料已拒绝，已移出待审核列表。')
   } catch (error) {
@@ -214,9 +278,10 @@ onMounted(() => {
         <el-table-column prop="uploaderId" label="上传者 ID" width="120" />
         <el-table-column label="标签" min-width="150"><template #default="scope"><el-tag v-for="tag in scope.row.tags" :key="tag" class="review-management-view__tag" size="small">{{ tag }}</el-tag></template></el-table-column>
         <el-table-column label="创建时间" min-width="170"><template #default="scope">{{ formatDateTime(scope.row.createdAt) }}</template></el-table-column>
-        <el-table-column label="操作" width="250" fixed="right">
+        <el-table-column label="操作" width="320" fixed="right">
           <template #default="scope">
             <el-space>
+              <el-button :data-test="`review-file-${scope.row.resourceId}`" text type="primary" @click="openReviewFile(scope.row)">查看文件</el-button>
               <el-button :data-test="`audit-records-${scope.row.resourceId}`" text type="primary" @click="openAuditRecords(scope.row)">查看流水</el-button>
               <el-button :data-test="`approve-${scope.row.resourceId}`" text type="success" :loading="actionLoadingResourceId === scope.row.resourceId" @click="approvePendingResource(scope.row)">通过</el-button>
               <el-button :data-test="`reject-${scope.row.resourceId}`" text type="danger" :loading="actionLoadingResourceId === scope.row.resourceId" @click="openRejectDialog(scope.row)">拒绝</el-button>
@@ -227,6 +292,21 @@ onMounted(() => {
 
       <el-pagination v-if="result.total > 0" class="review-management-view__pagination" background layout="total, prev, pager, next" :current-page="result.pageNo" :page-size="result.pageSize" :total="result.total" @current-change="changePage" />
     </el-card>
+
+    <el-dialog v-model="fileDialogVisible" :title="reviewFile?.fileName || '审核文件'" width="min(760px, 92vw)" @close="clearReviewFile">
+      <p v-if="fileLoading" role="status">正在读取审核文件…</p>
+      <el-alert v-if="fileError" type="error" :title="fileError" :closable="false" show-icon />
+      <template v-if="reviewFile">
+        <pre v-if="reviewFile.previewType === 'text/plain'" class="review-file-text" data-test="review-file-text">{{ previewText }}</pre>
+        <p v-if="reviewFile.previewType === 'text/plain' && reviewFile.blob.size > textPreviewBytes">预览显示文件开头，下载可查看完整内容。</p>
+        <ReviewPdfPreview v-if="reviewFile.previewType === 'application/pdf'" :file="reviewFile.blob" />
+        <img v-else-if="previewUrl" :src="previewUrl" :alt="reviewFile.fileName" class="review-file-image" />
+        <p v-else-if="reviewFile.previewType !== 'text/plain'">此文件可下载后查看。</p>
+      </template>
+      <template #footer>
+        <el-button v-if="reviewFile" type="primary" data-test="download-review-file" @click="downloadReviewFile">下载原文件</el-button>
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="auditDialogVisible" :title="`${selectedResourceTitle} 的审核流水`" width="min(760px, 92vw)">
       <el-alert v-if="auditRecordsError" type="error" :title="auditRecordsError" :closable="false" show-icon />
@@ -249,3 +329,8 @@ onMounted(() => {
     </el-dialog>
   </section>
 </template>
+
+<style scoped>
+.review-file-text { max-height: 52vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.review-file-image { display: block; max-width: 100%; max-height: 58vh; object-fit: contain; }
+</style>

@@ -16,6 +16,7 @@ export interface SessionSnapshot {
 const accessToken = ref<string | null>(null)
 const refreshToken = ref<string | null>(null)
 const currentUser = ref<UserProfile | null>(null)
+const sessionGeneration = ref('empty')
 const logoutPending = ref(false)
 let state: SessionSnapshot = { generation: 'empty', accessToken: null, refreshToken: null, user: null }
 let localQueue: Promise<unknown> = Promise.resolve()
@@ -23,6 +24,7 @@ const generation = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${M
 
 function apply(next: SessionSnapshot) {
   state = next
+  sessionGeneration.value = next.generation
   accessToken.value = next.accessToken
   refreshToken.value = next.refreshToken
   currentUser.value = next.user
@@ -116,6 +118,7 @@ if (typeof window !== 'undefined') window.addEventListener('storage', (event) =>
 })
 export const session = {
   accessToken: readonly(accessToken), refreshToken: readonly(refreshToken), currentUser: readonly(currentUser),
+  generation: readonly(sessionGeneration),
   logoutPending, isLoggedIn: computed(() => Boolean(accessToken.value)),
   hydrateSession, snapshot, matches, setSession, clearSession, clearSessionIfCurrent, commitLogin, commitRefresh, updateCurrentUser,
 }

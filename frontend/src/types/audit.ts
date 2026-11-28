@@ -10,6 +10,7 @@ export interface PendingReviewQuery {
 /** 待审核资料分页 records 中由接口文档明确的字段。 */
 export interface PendingReviewResource {
   resourceId: number
+  revision: number
   title: string
   description: string | null
   categoryId: number
@@ -37,16 +38,19 @@ export interface AuditRecordItem {
 /** 审核通过可选填写意见；空请求体仍由后端按接口约定处理。 */
 export interface ApproveResourceRequest {
   auditReason?: string
+  revision?: number
 }
 
 /** 审核拒绝必须携带拒绝原因，页面将在提交前执行非空校验。 */
 export interface RejectResourceRequest {
   rejectReason: string
+  revision?: number
 }
 
 /** 下架已发布资料时必须提交的业务原因。 */
 export interface OfflineResourceRequest {
   offlineReason: string
+  revision?: number
 }
 
 /** 审核通过、拒绝和下架接口共用的状态流转结果字段。 */
