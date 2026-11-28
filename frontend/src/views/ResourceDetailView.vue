@@ -5,10 +5,11 @@ import { ElMessage } from 'element-plus'
 import { addFavorite, getFavoriteStatus, removeFavorite } from '../api/favorites'
 import { createDownloadRecord, downloadFile } from '../api/downloads'
 import { getResourceDetail } from '../api/resources'
+import ResourcePreviewDialog from '../components/ResourcePreviewDialog.vue'
 import { session } from '../state/session'
-import type { ResourceDetail } from '../types/resource'
+import type { ResourceDetail, ResourcePreviewTarget } from '../types/resource'
 import { getResourceStatusLabel, getResourceTypeLabel } from '../types/enums'
-import { formatDateTime, formatNumber } from '../utils/format'
+import { formatDateTime } from '../utils/format'
 import { saveDownloadBlob } from '../utils/file-download'
 
 const route = useRoute()
@@ -24,6 +25,7 @@ const isLoggedIn = session.isLoggedIn
 const downloadLoading = ref(false)
 const downloadError = ref('')
 const downloadNotice = ref('')
+const preview = ref<ResourcePreviewTarget | null>(null)
 
 function getResourceId(): number | null {
   const rawResourceId = route.params.resourceId
@@ -135,8 +137,14 @@ async function startDownload() {
   }
 }
 
-function goToSearch() {
-  void router.push({ name: 'search' })
+function openPreview() {
+  if (!detail.value) return
+  if (!isLoggedIn.value) {
+    void router.push({ name: 'login', query: { redirect: route.fullPath } })
+    return
+  }
+  const { resourceId, revision, title } = detail.value
+  preview.value = { resourceId, revision, title, scope: 'public' }
 }
 
 onMounted(() => {
@@ -149,22 +157,30 @@ onMounted(() => {
   <section class="resource-detail-view" v-loading="loading">
     <el-alert v-if="errorMessage" type="error" :title="errorMessage" :closable="false" show-icon>
       <template #default>
-        <el-button type="primary" link @click="goToSearch">返回资料搜索</el-button>
+        <RouterLink :to="{ name: 'search' }">返回资料搜索</RouterLink>
       </template>
     </el-alert>
 
-    <el-card v-else-if="detail" shadow="never">
-      <template #header>
-        <div class="resource-detail-view__header">
-          <div>
-            <p class="eyebrow">公开资料详情</p>
-            <h1>{{ detail.title }}</h1>
-          </div>
-          <el-tag type="success">{{ getResourceStatusLabel(detail.status) }}</el-tag>
-        </div>
-      </template>
+    <article v-else-if="detail" class="resource-detail-view__surface">
+      <RouterLink class="resource-detail-view__back" :to="{ name: 'search' }">‹ 返回资料搜索</RouterLink>
+      <header class="resource-detail-view__header">
+        <h1>{{ detail.title }}</h1>
+        <el-tag round type="success">{{ getResourceStatusLabel(detail.status) }}</el-tag>
+      </header>
 
       <p class="resource-detail-view__description">{{ detail.description || '暂无资料简介' }}</p>
+
+      <div class="resource-detail-view__actions">
+        <el-button class="resource-detail-view__primary" round data-test="preview-button" type="primary" @click="openPreview">
+          {{ isLoggedIn ? '预览资料' : '登录后预览' }}
+        </el-button>
+        <el-button round data-test="download-button" :loading="downloadLoading" :disabled="downloadLoading" @click="startDownload">
+          {{ isLoggedIn ? '下载资料' : '登录后下载' }}
+        </el-button>
+        <el-button round data-test="favorite-button" :loading="favoriteLoading" :disabled="favoriteLoading" @click="toggleFavorite">
+          {{ isLoggedIn ? (favorited ? '取消收藏' : '收藏资料') : '登录后收藏' }}
+        </el-button>
+      </div>
 
       <el-alert
         v-if="favoriteError"
@@ -177,44 +193,57 @@ onMounted(() => {
       <el-alert v-if="downloadError" class="resource-detail-view__favorite-alert" type="error" :title="downloadError" :closable="false" show-icon />
       <el-alert v-if="downloadNotice" class="resource-detail-view__favorite-alert" type="success" :title="downloadNotice" :closable="false" show-icon />
 
-      <el-descriptions :column="2" border>
-        <el-descriptions-item label="资料 ID">{{ detail.resourceId }}</el-descriptions-item>
-        <el-descriptions-item label="分类">{{ detail.categoryName }}</el-descriptions-item>
-        <el-descriptions-item label="课程">{{ detail.courseName }}</el-descriptions-item>
-        <el-descriptions-item label="资料类型">{{ getResourceTypeLabel(detail.resourceType) }}</el-descriptions-item>
-        <el-descriptions-item label="创建时间">{{ formatDateTime(detail.createdAt) }}</el-descriptions-item>
-        <el-descriptions-item label="标签">
-          <el-tag v-for="tag in detail.tags" :key="tag" class="resource-detail-view__tag" size="small">{{ tag }}</el-tag>
-          <span v-if="detail.tags.length === 0">--</span>
-        </el-descriptions-item>
-      </el-descriptions>
+      <dl class="resource-detail-view__metadata">
+        <div><dt>资料 ID</dt><dd>{{ detail.resourceId }}</dd></div>
+        <div><dt>分类</dt><dd>{{ detail.categoryName }}</dd></div>
+        <div><dt>课程</dt><dd>{{ detail.courseName }}</dd></div>
+        <div><dt>资料类型</dt><dd>{{ getResourceTypeLabel(detail.resourceType) }}</dd></div>
+        <div><dt>创建时间</dt><dd>{{ formatDateTime(detail.createdAt) }}</dd></div>
+        <div>
+          <dt>标签</dt>
+          <dd class="resource-detail-view__tags">
+            <el-tag v-for="tag in detail.tags" :key="tag" round size="small">{{ tag }}</el-tag>
+            <span v-if="detail.tags.length === 0">无</span>
+          </dd>
+        </div>
+      </dl>
 
-      <el-row class="resource-detail-view__statistics" :gutter="16">
-        <el-col :xs="24" :sm="8">
-          <el-statistic title="下载量" :value="detail.downloadCount" />
-        </el-col>
-        <el-col :xs="24" :sm="8">
-          <el-statistic title="收藏量" :value="detail.favoriteCount" />
-        </el-col>
-        <el-col :xs="24" :sm="8">
-          <el-statistic title="热度分" :value="detail.hotScore" />
-        </el-col>
-      </el-row>
-
-      <p class="resource-detail-view__notice">下载 {{ formatNumber(detail.downloadCount) }} 次。</p>
-      <el-button
-        data-test="favorite-button"
-        :type="favorited ? 'warning' : 'primary'"
-        :loading="favoriteLoading"
-        :disabled="favoriteLoading"
-        @click="toggleFavorite"
-      >
-        {{ isLoggedIn ? (favorited ? '取消收藏' : '收藏资料') : '登录后收藏' }}
-      </el-button>
-      <el-button data-test="download-button" type="success" :loading="downloadLoading" :disabled="downloadLoading" @click="startDownload">
-        {{ isLoggedIn ? '下载资料' : '登录后下载' }}
-      </el-button>
-      <el-button @click="goToSearch">返回资料搜索</el-button>
-    </el-card>
+      <div class="resource-detail-view__statistics">
+        <el-statistic title="下载量" :value="detail.downloadCount" />
+        <el-statistic title="收藏量" :value="detail.favoriteCount" />
+        <el-statistic title="热度分" :value="detail.hotScore" />
+      </div>
+    </article>
+    <ResourcePreviewDialog v-model="preview" />
   </section>
 </template>
+
+<style scoped>
+.resource-detail-view { width: min(880px, 100%); }
+.resource-detail-view__surface {
+  padding: clamp(20px, 5vw, 44px);
+  border: 1px solid #e8ebf0;
+  border-radius: 26px;
+  background: #fcfdff;
+  color: #202733;
+  box-shadow: 0 14px 44px rgb(28 43 72 / 7%);
+}
+.resource-detail-view__back { display: inline-block; margin-bottom: 22px; color: #215e9c; font-size: 0.875rem; text-decoration: none; }
+.resource-detail-view__back:hover { text-decoration: underline; }
+.resource-detail-view__header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.resource-detail-view__header h1 { flex: 1 1 12em; margin: 0; color: #1d2633; font-size: clamp(1.5rem, 4vw, 2.35rem); line-height: 1.24; overflow-wrap: anywhere; }
+.resource-detail-view__description { margin: 14px 0 22px; color: #515d6d; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
+.resource-detail-view__actions { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 26px; }
+.resource-detail-view__actions :deep(.el-button) { min-height: 42px; margin: 0; padding-inline: 17px; }
+.resource-detail-view__primary { --el-button-bg-color: #2262ac; --el-button-border-color: #2262ac; --el-button-hover-bg-color: #19528f; --el-button-hover-border-color: #19528f; --el-button-active-bg-color: #174779; --el-button-active-border-color: #174779; }
+.resource-detail-view__favorite-alert { margin-bottom: 16px; }
+.resource-detail-view__metadata { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr)); gap: 20px 24px; margin: 0; padding: 20px; border-radius: 17px; background: #f1f4f8; }
+.resource-detail-view__metadata dt { margin-bottom: 4px; color: #526071; font-size: 0.8rem; }
+.resource-detail-view__metadata dd { margin: 0; overflow-wrap: anywhere; }
+.resource-detail-view__tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.resource-detail-view__statistics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 24px; font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: no-preference) {
+  .resource-detail-view__actions :deep(.el-button) { transition: background-color 140ms, border-color 140ms, transform 140ms; }
+  .resource-detail-view__actions :deep(.el-button:active:not(.is-disabled)) { transform: scale(0.97); }
+}
+</style>

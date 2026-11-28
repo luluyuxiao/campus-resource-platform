@@ -24,6 +24,7 @@ describe('ResourceDetailView', () => {
     session.clearSession()
     getResourceDetail.mockResolvedValue({
       resourceId: 20001,
+      revision: 4,
       title: '数据结构期末复习提纲',
       description: '覆盖排序、树、图等重点内容',
       categoryId: 10,
@@ -45,10 +46,15 @@ describe('ResourceDetailView', () => {
     downloadFile.mockResolvedValue({ blob: new Blob(['file']), fileName: '数据结构.pdf', contentType: 'application/pdf' })
   })
 
-  it('应允许游客按资料 ID 加载并展示只读详情', async () => {
+  const placeholder = { template: '<div />' }
+  const detailRoute = { path: '/resources/:resourceId', name: 'resource-detail', component: ResourceDetailView }
+  const searchRoute = { path: '/search', name: 'search', component: placeholder }
+  const loginRoute = { path: '/login', name: 'login', component: placeholder }
+
+  it('应允许游客读取详情，并在预览时保留登录后返回地址', async () => {
     const router = createRouter({
       history: createMemoryHistory(),
-      routes: [{ path: '/resources/:resourceId', name: 'resource-detail', component: ResourceDetailView }],
+      routes: [detailRoute, searchRoute, loginRoute],
     })
     await router.push('/resources/20001')
     await router.isReady()
@@ -63,8 +69,13 @@ describe('ResourceDetailView', () => {
     expect(getResourceDetail).toHaveBeenCalledWith(20001)
     expect(wrapper.text()).toContain('数据结构期末复习提纲')
     expect(wrapper.text()).toContain('计算机基础')
-    expect(wrapper.text()).not.toContain('立即下载')
-    expect(wrapper.text()).not.toContain('收藏资料')
+    expect(wrapper.get('[data-test="download-button"]').text()).toBe('登录后下载')
+    expect(wrapper.get('[data-test="favorite-button"]').text()).toBe('登录后收藏')
+    expect(wrapper.get('[data-test="preview-button"]').text()).toBe('登录后预览')
+    await wrapper.get('[data-test="preview-button"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/login?redirect=/resources/20001')
+    wrapper.unmount()
   })
 
   it('登录用户应查询收藏状态并能收藏资料', async () => {
@@ -78,10 +89,7 @@ describe('ResourceDetailView', () => {
     })
     const router = createRouter({
       history: createMemoryHistory(),
-      routes: [
-        { path: '/resources/:resourceId', name: 'resource-detail', component: ResourceDetailView },
-        { path: '/login', name: 'login', component: { template: '<div>登录</div>' } },
-      ],
+      routes: [detailRoute, searchRoute, loginRoute],
     })
     await router.push('/resources/20001')
     await router.isReady()
@@ -99,7 +107,7 @@ describe('ResourceDetailView', () => {
 
   it('登录用户应按两步顺序下载并展示后端统计结果', async () => {
     session.setSession('download-token', { userId: 10001, username: '20260001', nickname: '张三', email: null, role: 1, status: 1 })
-    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/resources/:resourceId', name: 'resource-detail', component: ResourceDetailView }] })
+    const router = createRouter({ history: createMemoryHistory(), routes: [detailRoute, searchRoute] })
     await router.push('/resources/20001')
     await router.isReady()
     const wrapper = mount(ResourceDetailView, { global: { plugins: [ElementPlus, router] } })

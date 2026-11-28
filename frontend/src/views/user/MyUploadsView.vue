@@ -4,9 +4,10 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { deleteMyResource } from '../../api/resources'
 import { getMyResources } from '../../api/users'
+import ResourcePreviewDialog from '../../components/ResourcePreviewDialog.vue'
 import { session } from '../../state/session'
 import type { PageResult } from '../../types/api'
-import type { MyResourceItem } from '../../types/resource'
+import type { MyResourceItem, ResourcePreviewTarget } from '../../types/resource'
 import { getResourceStatusLabel } from '../../types/enums'
 import { formatDateTime } from '../../utils/format'
 
@@ -15,6 +16,7 @@ const selectedStatus = ref<number | undefined>()
 const loading = ref(false)
 const errorMessage = ref('')
 const deletingResourceId = ref<number | null>(null)
+const preview = ref<ResourcePreviewTarget | null>(null)
 let latestListRequest = 0
 const result = ref<PageResult<MyResourceItem>>({
   records: [],
@@ -104,6 +106,10 @@ function getStatusTagType(status: number): 'info' | 'success' | 'danger' | 'warn
   return 'warning'
 }
 
+function openPreview({ resourceId, revision, title }: MyResourceItem) {
+  preview.value = { resourceId, revision, title, scope: 'owner' }
+}
+
 async function confirmDelete(item: MyResourceItem) {
   if (deletingResourceId.value !== null) return
   deletingResourceId.value = item.resourceId
@@ -166,9 +172,10 @@ onMounted(() => {
         <el-table-column label="创建时间" min-width="170">
           <template #default="scope">{{ formatDateTime(scope.row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="220">
+        <el-table-column label="操作" width="250">
           <template #default="scope">
             <el-space>
+              <el-button v-if="scope.row.status !== 4" text type="primary" :data-test="`preview-upload-${scope.row.resourceId}`" @click="openPreview(scope.row)">预览</el-button>
               <RouterLink v-if="[0, 1, 2].includes(scope.row.status)" :to="{ name: 'edit-my-resource', params: { resourceId: scope.row.resourceId } }">
                 {{ scope.row.status === 2 ? '修改并重提' : '修改资料' }}
               </RouterLink>
@@ -189,5 +196,6 @@ onMounted(() => {
         @current-change="changePage"
       />
     </el-card>
+    <ResourcePreviewDialog v-model="preview" />
   </section>
 </template>

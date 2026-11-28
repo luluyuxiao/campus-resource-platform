@@ -1,6 +1,6 @@
 import MockAdapter from 'axios-mock-adapter'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createResource, getResourceDetail } from './resources'
+import { createResource, getResourceDetail, getResourcePreview } from './resources'
 import { httpClient } from '../utils/request'
 
 describe('resources api', () => {
@@ -20,6 +20,7 @@ describe('resources api', () => {
       message: 'success',
       data: {
         resourceId: 20001,
+        revision: 9,
         title: '数据结构期末复习提纲',
         description: '覆盖排序、树、图等重点内容',
         categoryId: 10,
@@ -39,9 +40,22 @@ describe('resources api', () => {
 
     await expect(getResourceDetail(20001)).resolves.toMatchObject({
       resourceId: 20001,
+      revision: 9,
       categoryName: '计算机基础',
       favorited: null,
     })
+  })
+
+  it.each([['owner', '/users/me/resources'], ['public', '/resources']] as const)('按 %s 作用域读取指定版本的二进制内容', async (scope, prefix) => {
+    const blob = new Blob(['预览内容'])
+    const { signal } = new AbortController()
+    mock.onGet(`${prefix}/20001/preview`, { params: { revision: 9 } }).reply((config) => {
+      expect(config.responseType).toBe('blob')
+      expect(config.signal).toBe(signal)
+      return [200, blob, { 'Content-Type': 'text/plain;charset=UTF-8', 'X-Preview-Truncated': 'true' }]
+    })
+    await expect(getResourcePreview({ resourceId: 20001, revision: 9, title: '资料', scope }, signal))
+      .resolves.toEqual({ blob, contentType: 'text/plain', truncated: true })
   })
 
   it('应提交 JSON 请求体创建待审核资料', async () => {

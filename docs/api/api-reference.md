@@ -362,7 +362,16 @@
 
 待审核、已通过和已拒绝可编辑，下架资料可删除。公开资料提交编辑后立即退出当前公共查询，再通过审核才恢复公开。版本过时或状态不允许返回 `40901`。相同文件已有另一条活动资料时返回 `40002`。“我的上传”列表返回用于删除的 `revision`，公开详情和搜索结果也包含当前公开版本。收藏与下载历史在资料暂不可见时省略标题等资料展示字段。
 
-本节已按当前 `ResourceController`、`ResourceServiceImpl`、DTO/VO 和测试结果同步。资料模块首版只实现资料创建、公开详情、我的上传列表，不包含审核、搜索、下载、收藏和排行榜能力。
+### 资料文件预览
+
+| 方法 | 路径 | 权限 |
+| --- | --- | --- |
+| GET | `/api/v1/resources/{resourceId}/preview?revision={revision}` | 登录后预览已审核通过的资料。资料未公开或不存在时返回 `40401`。 |
+| GET | `/api/v1/users/me/resources/{resourceId}/preview?revision={revision}` | 仅上传者可以预览自己的资料，包括待审、拒绝和下架状态。已删除的资料不可预览，非所有者返回 `40401`。 |
+
+`revision` 为必填参数，取自公开详情或「我的上传」。版本变更时返回 `40901`，刷新列表或详情后可重试。成功响应为 PDF、PNG、JPEG 或 UTF-8 纯文本字节，其中 Markdown 以原文显示。文本较长时截到 256 KiB 内的完整字符处，`X-Preview-Truncated: true` 表示只返回了部分内容。其他格式返回 `41501`，可从原下载入口获取。
+
+响应使用 `Cache-Control: no-store, private`、`X-Content-Type-Options: nosniff` 和沙箱策略。预览与下载共用按用户和 IP 计的限流额度，超限返回 `42901`。预览不生成下载记录或票据，不增加下载量。
 
 ### 4.1 获取公开资料详情
 
@@ -394,6 +403,7 @@ GET /api/v1/resources/20001
   "message": "success",
   "data": {
     "resourceId": 20001,
+    "revision": 0,
     "title": "数据结构期末复习提纲",
     "description": "覆盖排序、树、图等重点内容",
     "categoryId": 10,
@@ -465,6 +475,7 @@ GET /api/v1/users/me/resources?status=0&pageNo=1&pageSize=10
     "records": [
       {
         "resourceId": 20002,
+        "revision": 0,
         "title": "操作系统实验报告模板",
         "courseName": "操作系统",
         "status": 0,

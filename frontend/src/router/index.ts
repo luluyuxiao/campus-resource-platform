@@ -66,6 +66,7 @@ export const routes: RouteRecordRaw[] = [
         path: 'resources/:resourceId',
         name: 'resource-detail',
         component: ResourceDetailView,
+        props: (route) => ({ key: route.path }),
       },
       {
         path: 'upload',
