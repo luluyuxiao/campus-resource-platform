@@ -1,5 +1,10 @@
 # 当前项目状态
 
+## CampusHub Phase 0（2026-11-28）
+
+- 完成现状审计、12 项风险定位、10 个参考仓库调研和分阶段路线。下载增量同步由整 Hash 读取改为 HSCAN，验证了真实 Redis 和 MySQL 下跨重启的 1,200 条增量对账。 [路线图](campushub/PROJECT_ROADMAP.md) · [独立审查](campushub/REVIEW_REPORT.md)
+- 后端 273 项、前端 103 项通过，四轮短时 JMeter 回归的 HTTP 和业务断言全部通过。大 Hash 读取另有 RESP 字节数对照。 [测试](campushub/TEST_REPORT.md) · [基准](campushub/BENCHMARK_REPORT.md)
+
 ## 业务闭环第一阶段（2026-11-28）
 
 - 管理员可预览待审文件并下载原件。上传者可编辑待审、已通过或已拒绝资料并提交审核，也可逻辑删除自己的资料。MySQL `revision` 约束状态流转和公开可见性，Redis 下载票据绑定当时的公开版本。

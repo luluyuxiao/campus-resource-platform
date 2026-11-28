@@ -5,6 +5,7 @@
 | 目录或文件 | 归属 | 用途 |
 | --- | --- | --- |
 | `01-requirements.md`、`02-business-flow.md` | 项目总体设计 | 需求边界与核心业务流程 |
+| `campushub/` | CampusHub 演进 | 从 Phase 0 调研、审查和基准到各阶段交付。 [路线图](campushub/PROJECT_ROADMAP.md) · [进度](campushub/PROJECT_PROGRESS.md) |
 | `database/` | 数据库模块 | 表结构设计、数据库变更记录 |
 | `api/` | 接口模块 | REST API 参考、Postman 手工验收集合与本地环境示例 |
 | `05-redis-design.md` | 跨模块基础设施 | Redis Key、数据结构、TTL 与一致性策略 |

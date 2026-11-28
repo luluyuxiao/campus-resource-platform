@@ -4,6 +4,7 @@ import com.john.campus.common.RedisKeyConstants;
 import com.john.campus.service.DownloadDeltaPersistenceService;
 import com.john.campus.service.DownloadDeltaSyncService;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -13,7 +14,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.data.redis.core.Cursor;
 import org.springframework.data.redis.core.HashOperations;
+import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
@@ -59,7 +62,7 @@ public class DownloadDeltaSyncServiceImpl implements DownloadDeltaSyncService {
     private final RedissonClient redissonClient;
     /** 独立事务 Bean，确保数据库落库通过 Spring 代理开启和提交事务。 */
     private final DownloadDeltaPersistenceService downloadDeltaPersistenceService;
-    /** 单轮最多落库的资料数量，控制事务时长；剩余成员保留在 syncing 批次等待下一轮。 */
+    /** 单轮最多检查的 field 数量，剩余成员保留在 syncing 批次等待下一轮。 */
     private final int maxBatchSize;
 
     public DownloadDeltaSyncServiceImpl(
@@ -96,6 +99,7 @@ public class DownloadDeltaSyncServiceImpl implements DownloadDeltaSyncService {
 
             Map<String, Long> fieldDeltas = readValidBatchDeltas(syncingBatch.syncingKey());
             if (fieldDeltas.isEmpty()) {
+                clearPointerIfBatchIsEmpty(syncingBatch);
                 return;
             }
 
@@ -160,20 +164,31 @@ public class DownloadDeltaSyncServiceImpl implements DownloadDeltaSyncService {
      */
     private Map<String, Long> readValidBatchDeltas(String syncingKey) {
         HashOperations<String, Object, Object> hashOperations = stringRedisTemplate.opsForHash();
-        Map<Object, Object> rawEntries = hashOperations.entries(syncingKey);
         Map<String, Long> validDeltas = new LinkedHashMap<>();
-        for (Map.Entry<Object, Object> entry : rawEntries.entrySet()) {
-            String resourceId = String.valueOf(entry.getKey());
-            Long delta = parsePositiveLong(entry.getValue());
-            if (!isPositiveResourceId(resourceId) || delta == null) {
-                log.warn("丢弃无法同步的下载增量 field: key={}, field={}, value={}", syncingKey, entry.getKey(), entry.getValue());
-                hashOperations.delete(syncingKey, entry.getKey());
-                continue;
+        var invalidFields = new LinkedHashSet<Object>();
+        ScanOptions options = ScanOptions.scanOptions().count(maxBatchSize).build();
+        // Redis COUNT 是提示值。应用逐项限制本轮工作量，每次从同一批次的剩余成员重新扫描。
+        try (Cursor<Map.Entry<Object, Object>> cursor = hashOperations.scan(syncingKey, options)) {
+            for (int visited = 0; visited < maxBatchSize && cursor.hasNext(); visited++) {
+                var entry = cursor.next();
+                String field = String.valueOf(entry.getKey());
+                Long resourceId = parsePositiveLong(field);
+                Long delta = parsePositiveLong(entry.getValue());
+                if (resourceId == null || delta == null) {
+                    invalidFields.add(entry.getKey());
+                } else {
+                    // 历史人工写入的数字别名可能与同 UUID 的规范字段共享幂等键，保留批次以便人工核对。
+                    if (!resourceId.toString().equals(field)) {
+                        throw new IllegalStateException("下载增量批次含非标准数字 field，需要人工核对: " + syncingKey);
+                    }
+                    validDeltas.putIfAbsent(field, delta);
+                }
             }
-            validDeltas.put(resourceId, delta);
-            if (validDeltas.size() == maxBatchSize) {
-                break;
-            }
+        }
+        if (!invalidFields.isEmpty()) {
+            // 游标已关闭，避免在游标尚在遍历时修改 Hash。
+            hashOperations.delete(syncingKey, invalidFields.toArray());
+            log.warn("丢弃无法同步的下载增量 field: key={}, count={}", syncingKey, invalidFields.size());
         }
         return validDeltas;
     }
@@ -187,6 +202,10 @@ public class DownloadDeltaSyncServiceImpl implements DownloadDeltaSyncService {
         // HDEL 正常返回后才标记确认；若此前进程崩溃，下一轮会用同一 batchId 命中唯一键而跳过重复累加。
         downloadDeltaPersistenceService.markDownloadDeltasConfirmed(
                 syncingBatch.batchId(), resourceIds.stream().map(Long::valueOf).toList());
+        clearPointerIfBatchIsEmpty(syncingBatch);
+    }
+
+    private void clearPointerIfBatchIsEmpty(SyncingBatch syncingBatch) {
         if (!Boolean.TRUE.equals(stringRedisTemplate.hasKey(syncingBatch.syncingKey())) && !syncingBatch.legacy()) {
             clearCurrentPointerIfMatches(syncingBatch.batchId());
         }
@@ -221,14 +240,6 @@ public class DownloadDeltaSyncServiceImpl implements DownloadDeltaSyncService {
         } catch (RuntimeException ex) {
             // 看门狗会在客户端失活后停止续期；释放失败不覆盖本轮同步结果。
             log.warn("释放下载增量同步锁失败，将由看门狗超时机制兜底", ex);
-        }
-    }
-
-    private boolean isPositiveResourceId(String value) {
-        try {
-            return Long.parseLong(value) > 0;
-        } catch (NumberFormatException ex) {
-            return false;
         }
     }
 

@@ -2,6 +2,8 @@
 
 ## 1. 当前阶段结论
 
+2026-11-28 完成 CampusHub Phase 0。架构审计、参考源码与许可、分阶段路线、独立审查和本机实验统一记录。下载同步使用 HSCAN 分批读取现有 UUID 批次，已通过独立 MySQL、Redis 的重启对账。 [当前进度](campushub/PROJECT_PROGRESS.md) · [测试报告](campushub/TEST_REPORT.md)
+
 2026-11-28 完成第一阶段资料闭环。业务验收覆盖待审预览、原件下载、编辑、拒绝后重提、逻辑删除、旧版本防护及收藏并发恢复。以下按原始时间记录的 Redis 收藏 Set 与首版资料状态属于历史实现。 [实施路线](project-improvement/05-platform-evolution-roadmap.md) · [阶段验收](test/2026-11-28-resource-lifecycle-report.md)
 
 2026-11-07 排行榜周期语义修正：资料和热词榜均改为上海自然日、自然周（周一开始）、自然月日期桶；固定在周期结束后额外保留 2/14/60 天。总榜继续累计，Redis 故障时仅总榜查询 MySQL 快照，周期榜返回空。旧固定周期 Key 不读取、不复制，新桶从统一版本切换后的行为开始累计。以下首版过程记录中的无日期 Key 与滚动 TTL 为历史实现，当前协议见 [Redis 设计](05-redis-design.md) 和 [排行榜模块](modules/09-rank-development-process.md)。

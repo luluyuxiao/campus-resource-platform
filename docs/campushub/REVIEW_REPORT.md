@@ -1,0 +1,24 @@
+# 架构审查与修复记录
+
+开发 Agent 与独立架构审查 Agent 以 `ac15f7d` 为基线分别核对业务调用链、事务、Redis 与 SQL。路径中的 Java 类位于 `campus-resource-platform/src/main/java/com/john/campus/`。P1 影响权限或可能漏记，P2 是明确的资源开销或故障恢复风险。源码确认代表已找到触发路径，实验验证另外标明。
+
+| 审查项 | 分类、位置及证据 | 处理与独立验收 |
+| --- | --- | --- |
+| 1 收藏 Set 不完整 | 已修复。`FavoriteServiceImpl#getFavoriteStatus` 走用户资料唯一索引，不读取旧集合。 | 复用资料生命周期验收的两条历史收藏和恢复并发测试。 |
+| 2 收藏取消并发与缓存漂移 | 已修复关系查询。`FavoriteServiceImpl#favorite` 的关系及计数同事务，恢复零影响时使用当前读。榜单热度仍是提交后的派生数据。 | 重跑真实 MySQL 恢复并发，保持一次计数。独立观察榜单副作用。 |
+| 3 下载同步整 Hash 读取 | P2，红测复现。`DownloadDeltaSyncServiceImpl#readValidBatchDeltas` 基线通过 `entries` 获取全部成员，再限制持久化规模。 | 改 HSCAN 后验证重复、上限、关闭、异常重试、损坏数据和真服务多轮对账。Redis 响应量另测。 |
+| 4 SET NX 与 HINCRBY 分开 | P1，源码确认故障窗口。`DownloadServiceImpl#tryCountDownload` 第一次命令成功后进程或 Redis 异常，会留去重 Key 并漏记。 | 下一独立任务先注入两个命令之间的故障做红测，再设计原子 Lua、命令错误补偿和响应丢失语义。Redis 持久化仍需单独评估。 |
+| 5 用户和 IP 两层限流 | 语义取舍。`DownloadRateLimiterImpl#checkDownloadLimit` 先检查用户再检查 IP，IP 拒绝仍占用户额度，现有行为符合请求尝试计数。 | 补 NAT 多账号隔离与 Redis 不可用测试，按产品是否要求原子配额决定改动。 |
+| 6 下载票据简化 | 保留。`DownloadServiceImpl#consumeDownloadTicket` 使用用户、记录和版本绑定的一次性比较删除，已覆盖历史同文件重审。 | 保留过期窗口；迁移兼容长期不再使用时再删旧记录值分支。 |
+| 7 事务提交后缓存删除失败 | 权限边界已修复，回收另有 P2 运维风险。`ResourceServiceImpl#getPublicDetail` 先查 MySQL 状态和版本，`ResourceDetailCacheServiceImpl#invalidate` 的失败由日志和 TTL 收敛。 | 用模拟删除失败的旧缓存验证门禁，再采集失败率和陈旧键数量衡量是否需要补偿。 |
+| 8 文件孤儿 | P2，源码确认。`FileServiceImpl` 在文件写入和数据库最终提交之间存在进程崩溃窗口。 | Phase 2 用持久上传状态、隔离暂存、宽限期和双向对账。验证文件成功但 DB 失败时仍可恢复且不误删引用对象。 |
+| 9 排行榜分页漂移 | P2，源码确认。`RankingServiceImpl` 和 `HotRankingMaintenanceServiceImpl` 使用可变 ZSet 的 offset 扫描，分数换位时可能重复或跳过。 | 构造跨批次更新对照，先在公开列表内按 ID 去重，是否要求候选完全稳定由产品语义决定。 |
+| 10 重建与快照 | P2，取舍和待实验。总榜 `RENAME` 和实时写由同一读写锁协调，MySQL 下载增量未同步时，重建基准可能短暂偏低。 | 注入重建竞争，观测延迟、队列和快照滞后。对账 Redis、MySQL 及 pending 批次。 |
+| 11 JWT 与刷新 | 部分实现，P1 权限时效。`AuthServiceImpl#refresh` 检查账号，`JwtAuthenticationInterceptor#preHandle` 仍信签发时角色。 | Phase 1补后台即时复核或权限版本，覆盖降权、禁用、会话撤销和并发刷新。 |
+| 12 查询和索引 | 混合。下载历史 N+1 已改批量。`SearchServiceImpl` 的 `int` offset 存在乘法溢出，`ResourceMapper.xml` 前置通配和深 OFFSET 待实测。 | 先在隔离库复现极端页码，并在同规模上比较执行计划。查询限制、键集分页和全文各自验证后选择。 |
+
+## HSCAN 差异审查
+
+独立审查确认游标会关闭，选入的字段数量有上限，有效增量仍在 MySQL 提交后才被确认。审查发现两项 P2。对历史手工产生的非标准正数字段，最终实现保留批次并记录 WARN，防止同一资料的数字别名占用同一幂等键后发生静默丢数。发现告警时检查 Redis 剩余批次与 MySQL 幂等明细，调度状态 `COMPLETED` 仅表示调用正常返回。性能脚本已改为自启独立 Redis，合成 key 设 TTL，指标仅描述 RESP 响应与客户端读耗时。独立复核确认两项 P2 已关闭。
+
+[复现与测试](TEST_REPORT.md) · [性能证据](BENCHMARK_REPORT.md) · [实施路线](PROJECT_ROADMAP.md)

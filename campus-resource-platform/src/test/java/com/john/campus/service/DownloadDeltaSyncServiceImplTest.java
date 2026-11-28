@@ -5,6 +5,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -12,6 +14,7 @@ import static org.mockito.Mockito.when;
 import com.john.campus.common.RedisKeyConstants;
 import com.john.campus.service.impl.DownloadDeltaSyncServiceImpl;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -21,7 +24,9 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
+import org.springframework.data.redis.core.Cursor;
 import org.springframework.data.redis.core.HashOperations;
+import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -67,7 +72,8 @@ class DownloadDeltaSyncServiceImplTest {
         Map<Object, Object> batch = new LinkedHashMap<>();
         batch.put("101", "5");
         batch.put("102", "3");
-        when(hashOperations.entries(anyString())).thenReturn(batch);
+        when(hashOperations.scan(anyString(), any(ScanOptions.class)))
+                .thenAnswer(invocation -> cursorFor(List.copyOf(batch.entrySet())));
 
         syncService.syncDownloadDeltas();
 
@@ -92,7 +98,7 @@ class DownloadDeltaSyncServiceImplTest {
         lockAcquired();
         when(valueOperations.get(RedisKeyConstants.DOWNLOAD_DELTA_SYNCING_CURRENT)).thenReturn(BATCH_ID);
         when(stringRedisTemplate.hasKey(SYNCING_KEY)).thenReturn(true);
-        when(hashOperations.entries(SYNCING_KEY)).thenReturn(Map.of("101", "5"));
+        stubScan(Map.of("101", "5"));
 
         syncService.syncDownloadDeltas();
 
@@ -101,11 +107,26 @@ class DownloadDeltaSyncServiceImplTest {
     }
 
     @Test
+    void shouldReadSyncingHashWithCursorInsteadOfLoadingAllFields() {
+        lockAcquired();
+        when(valueOperations.get(RedisKeyConstants.DOWNLOAD_DELTA_SYNCING_CURRENT)).thenReturn(BATCH_ID);
+        when(stringRedisTemplate.hasKey(SYNCING_KEY)).thenReturn(true);
+        stubScan(Map.of("101", "5"));
+
+        syncService.syncDownloadDeltas();
+
+        verify(hashOperations, never()).entries(SYNCING_KEY);
+        var options = ArgumentCaptor.forClass(ScanOptions.class);
+        verify(hashOperations).scan(eq(SYNCING_KEY), options.capture());
+        assertThat(options.getValue().getCount()).isEqualTo(2L);
+    }
+
+    @Test
     void shouldKeepSyncingBatchWhenDatabasePersistenceFails() {
         lockAcquired();
         when(valueOperations.get(RedisKeyConstants.DOWNLOAD_DELTA_SYNCING_CURRENT)).thenReturn(BATCH_ID);
         when(stringRedisTemplate.hasKey(SYNCING_KEY)).thenReturn(true);
-        when(hashOperations.entries(SYNCING_KEY)).thenReturn(Map.of("101", "5"));
+        stubScan(Map.of("101", "5"));
         org.mockito.Mockito.doThrow(new RuntimeException("database unavailable"))
                 .when(downloadDeltaPersistenceService).persistDownloadDeltas(BATCH_ID, Map.of(101L, 5L));
 
@@ -135,7 +156,7 @@ class DownloadDeltaSyncServiceImplTest {
         batch.put("101", "5");
         batch.put("102", "3");
         batch.put("103", "2");
-        when(hashOperations.entries(SYNCING_KEY)).thenReturn(batch);
+        stubScan(batch);
 
         syncService.syncDownloadDeltas();
 
@@ -150,7 +171,7 @@ class DownloadDeltaSyncServiceImplTest {
         lockAcquired();
         when(valueOperations.get(RedisKeyConstants.DOWNLOAD_DELTA_SYNCING_CURRENT)).thenReturn(BATCH_ID);
         when(stringRedisTemplate.hasKey(SYNCING_KEY)).thenReturn(true);
-        when(hashOperations.entries(SYNCING_KEY)).thenReturn(Map.of("101", "5"));
+        stubScan(Map.of("101", "5"));
         org.mockito.Mockito.doThrow(new RuntimeException("redis hdel timeout"))
                 .doReturn(1L)
                 .when(hashOperations).delete(SYNCING_KEY, "101");
@@ -195,6 +216,89 @@ class DownloadDeltaSyncServiceImplTest {
                 .execute(scriptCaptor.capture(), anyList(), anyString());
         assertThat(scriptCaptor.getAllValues()).anySatisfy(script ->
                 assertThat(script.getScriptAsString()).contains("GET", "ARGV[1]"));
+    }
+
+    @Test
+    void shouldBoundFieldsVisitedAndNeverCountDuplicateCursorEntriesTwice() {
+        lockAcquired();
+        when(valueOperations.get(RedisKeyConstants.DOWNLOAD_DELTA_SYNCING_CURRENT)).thenReturn(BATCH_ID);
+        when(stringRedisTemplate.hasKey(SYNCING_KEY)).thenReturn(true);
+        var cursor = cursorFor(List.<Map.Entry<Object, Object>>of(
+                Map.entry("101", "5"), Map.entry("101", "5"), Map.entry("102", "3")));
+        when(hashOperations.scan(eq(SYNCING_KEY), any(ScanOptions.class))).thenReturn(cursor);
+
+        syncService.syncDownloadDeltas();
+
+        verify(cursor, org.mockito.Mockito.times(2)).next();
+        var ordered = inOrder(cursor, downloadDeltaPersistenceService, hashOperations);
+        ordered.verify(cursor).close();
+        ordered.verify(downloadDeltaPersistenceService).persistDownloadDeltas(BATCH_ID, Map.of(101L, 5L));
+        ordered.verify(hashOperations).delete(SYNCING_KEY, "101");
+    }
+
+    @Test
+    void shouldRemoveInvalidFieldsAfterClosingCursorAndClearLastBatchPointer() {
+        lockAcquired();
+        when(valueOperations.get(RedisKeyConstants.DOWNLOAD_DELTA_SYNCING_CURRENT)).thenReturn(BATCH_ID);
+        when(stringRedisTemplate.hasKey(SYNCING_KEY)).thenReturn(true, false);
+        var cursor = cursorFor(List.<Map.Entry<Object, Object>>of(Map.entry("invalid", "3"), Map.entry("101", "0")));
+        when(hashOperations.scan(eq(SYNCING_KEY), any(ScanOptions.class))).thenReturn(cursor);
+
+        syncService.syncDownloadDeltas();
+
+        var ordered = inOrder(cursor, hashOperations, stringRedisTemplate);
+        ordered.verify(cursor).close();
+        ordered.verify(hashOperations).delete(SYNCING_KEY, "invalid", "101");
+        ordered.verify(stringRedisTemplate).execute(any(DefaultRedisScript.class),
+                eq(List.of(RedisKeyConstants.DOWNLOAD_DELTA_SYNCING_CURRENT)), eq(BATCH_ID));
+        verify(downloadDeltaPersistenceService, never()).persistDownloadDeltas(anyString(), any());
+    }
+
+    @Test
+    void shouldCloseCursorOnScanFailureWithoutAcknowledgingPartialBatch() {
+        lockAcquired();
+        when(valueOperations.get(RedisKeyConstants.DOWNLOAD_DELTA_SYNCING_CURRENT)).thenReturn(BATCH_ID);
+        when(stringRedisTemplate.hasKey(SYNCING_KEY)).thenReturn(true);
+        var cursor = cursorFor(List.<Map.Entry<Object, Object>>of(Map.entry("101", "5")));
+        when(cursor.hasNext()).thenReturn(true).thenThrow(new RuntimeException("redis scan unavailable"));
+        when(hashOperations.scan(eq(SYNCING_KEY), any(ScanOptions.class))).thenReturn(cursor);
+
+        syncService.syncDownloadDeltas();
+
+        verify(cursor).close();
+        verify(lock).unlock();
+        verify(downloadDeltaPersistenceService, never()).persistDownloadDeltas(anyString(), any());
+        verify(hashOperations, never()).delete(anyString(), any(Object[].class));
+    }
+
+    @Test
+    void shouldPreservePositiveNoncanonicalFieldForManualReconciliation() {
+        lockAcquired();
+        when(valueOperations.get(RedisKeyConstants.DOWNLOAD_DELTA_SYNCING_CURRENT)).thenReturn(BATCH_ID);
+        when(stringRedisTemplate.hasKey(SYNCING_KEY)).thenReturn(true);
+        var cursor = cursorFor(List.<Map.Entry<Object, Object>>of(Map.entry("101", "3"), Map.entry("0101", "2")));
+        when(hashOperations.scan(eq(SYNCING_KEY), any(ScanOptions.class))).thenReturn(cursor);
+
+        syncService.syncDownloadDeltas();
+
+        verify(cursor).close();
+        verify(downloadDeltaPersistenceService, never()).persistDownloadDeltas(anyString(), any());
+        verify(hashOperations, never()).delete(anyString(), any(Object[].class));
+        verify(stringRedisTemplate, never()).execute(any(DefaultRedisScript.class), anyList(), anyString());
+    }
+
+    private void stubScan(Map<Object, Object> entries) {
+        when(hashOperations.scan(eq(SYNCING_KEY), any(ScanOptions.class)))
+                .thenAnswer(invocation -> cursorFor(List.copyOf(entries.entrySet())));
+    }
+
+    @SuppressWarnings("unchecked")
+    private Cursor<Map.Entry<Object, Object>> cursorFor(List<Map.Entry<Object, Object>> entries) {
+        Cursor<Map.Entry<Object, Object>> cursor = mock(Cursor.class);
+        var iterator = entries.iterator();
+        when(cursor.hasNext()).thenAnswer(invocation -> iterator.hasNext());
+        when(cursor.next()).thenAnswer(invocation -> iterator.next());
+        return cursor;
     }
 
     private void lockAcquired() {

@@ -1,5 +1,9 @@
 # 下载模块开发流程文档
 
+## 2026-11-28 下载增量游标读取
+
+`DownloadDeltaSyncServiceImpl` 用 `HashOperations.scan` 读取已隔离 UUID 的 Hash，默认每轮最多检查 500 个字段。游标关闭后才删除无效字段。正数但非标准十进制的字段保留并报警，避免数字别名共用 MySQL 幂等键。合法字段按原协议在事务提交后确认，锁、指针、表和 API 沿用已有设计。后续下载去重与计数的命令间窗口另行复现和修复。 [测试](../campushub/TEST_REPORT.md) · [Redis 设计](../05-redis-design.md)
+
 > 本文档遵循 `docs/AGENTS.md` 第 24 节《模块开发流程文档规范》生成。
 > 当前状态：**首版主功能已完成（步骤 1–8、10–11 已完成，步骤 9 测试待补充）**。已落地 `DownloadRecord` 实体、`DownloadRecordMapper`、`RedisKeyConstants` 下载 Key、`DownloadRateLimiter` 限流器、`DownloadService` + `DownloadServiceImpl`、`DownloadTicketVO` / `MyDownloadRecordVO`、`DownloadController` 三接口、`FileStorageService.loadAsResource` 文件流读取和所有相关文档同步。待补充下载模块针对性测试（按新规范每小功能须先测试后提交）。
 > 已完成部分的编译与全量 49 个已有测试均通过。

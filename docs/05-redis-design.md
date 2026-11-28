@@ -592,7 +592,7 @@ ZINCRBY crp:rank:resource:hot:all 5 {resourceId}
 1. `RankingSyncTask` 使用 Redisson `RLock.tryLock()` 获取 `crp:lock:sync:download-delta`；不传 leaseTime，Redisson 看门狗会在持锁客户端存活期间自动续期，默认超时为 30 秒。
 2. 若 `syncing:current` 指向仍存在的 `syncing:{batchId}` Hash，优先恢复该 UUID 批次；若指针已陈旧则仅通过 Lua 的“值仍等于旧 batchId”比较删除。升级前遗留的 `syncing:active` Hash 没有历史幂等记录，当前版本会保留并报错，不会自动落库；发布前必须排空该 Key，或由人工核对后处理，避免把“旧版本已提交但未 HDEL”的数据再次累计。
 3. 没有待恢复批次时，以 Lua 原子完成 `RENAME delta -> syncing:{uuid}` 和 `SET syncing:current {uuid}`；新下载会自动写入新的 `delta` Hash。
-4. 从 `syncing:{batchId}` 读取合法的 `resourceId -> delta`，每轮最多处理 500 条。在独立 MySQL 事务中先尝试写入 `download_delta_sync_item(batch_id, resource_id, delta)`，仅首次插入成功时才执行：
+4. 用 `HSCAN` 读取 `syncing:{batchId}`，默认每轮最多检查 500 个字段。`COUNT` 是 Redis 提示，应用以实际迭代次数限制工作量。游标关闭后再清理无效字段，正增量的非标准数字字段保留待人工核对。在独立 MySQL 事务中先尝试写入 `download_delta_sync_item(batch_id, resource_id, delta)`，仅首次插入成功时才执行：
 
 ```sql
 UPDATE resource
@@ -618,7 +618,7 @@ crp:stats:resource:download:delta -> crp:stats:resource:download:syncing:{batchI
 
 - 一个 Hash 可以保存多个资料的下载增量。
 - `HINCRBY` 可以原子增加某个资料的下载量。
-- 定时任务可以一次性读取全部待同步数据。
+- 定时任务用游标逐轮读取已隔离批次，确认成功的字段会缩小后续轮次的工作集。
 - 比每个资料一个 String Key 更容易批量处理。
 
 ### 8.8 当前实现状态

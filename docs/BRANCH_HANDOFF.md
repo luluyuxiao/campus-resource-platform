@@ -1,5 +1,10 @@
 # 分支交接记录
 
+## 2026-11-28 CampusHub Phase 0
+
+- 当前开发分支 `codex/campushub-phase0`，包含 `codex/resource-lifecycle@ac15f7d`，`main` 和 `dev` 保留。HSCAN 提交沿用当前 Schema、Redis Key 和调度配置。回退依照 UUID 批次与数字别名核对说明执行。 [数据库设计](campushub/DATABASE_DESIGN.md)
+- `mvn clean verify` 273 项通过，前端 103 项通过并构建。隔离环境完成 JMeter 四轮及增量重启对账。另有管理员权限时效与下载去重命令间故障进入后续独立任务。 [当前进度](campushub/PROJECT_PROGRESS.md) · [证据](campushub/TEST_REPORT.md)
+
 ## 2026-11-28 资料生命周期第一阶段
 
 - 起始分支 `main@3b6b699`，开发分支 `codex/resource-lifecycle`。保留 `main` 与 `dev`。审核预览、资料状态与收藏修复的详细范围见阶段验收，存量库上线前需先执行 `20261128_resource_revision.sql`。
