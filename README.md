@@ -145,7 +145,7 @@ SHOW TABLES;
 exit
 ```
 
-已有旧数据库请先阅读[数据库变更记录](docs/database/database-change-log.md)，按版本应用 [sql/migrations](sql/migrations) 中的迁移；`CREATE TABLE IF NOT EXISTS` 不会给旧表自动补齐列和索引。下载同步协议升级还有旧批次处理要求，见[运行手册](docs/07-project-runbook.md)。
+已有旧数据库请按版本应用缺失的迁移。第一阶段资料生命周期要求 `resource.revision`，旧库缺列时执行 `20261128_resource_revision.sql`。`CREATE TABLE IF NOT EXISTS` 不会给旧表补列和索引。下载同步协议升级另有旧批次处理要求。 [数据库变更记录](docs/database/database-change-log.md) · [运行手册](docs/07-project-runbook.md#32-已有数据库升级)
 
 ### 3. 启动后端
 
@@ -326,7 +326,7 @@ curl --fail http://127.0.0.1/api/v1/health/readiness
 
 上述 curl 使用默认 80 端口，修改 `HTTP_PORT` 时要同步调整。**空 MySQL 卷**首次启动自动执行 `sql/init.sql` 和应用账号授权脚本，仅授予业务库 `SELECT/INSERT/UPDATE`；不会生成演示账号或分类。首次业务数据准备参照快速启动第 5 步，并在受控维护窗口核对目标库和账号。
 
-**已有数据库或数据卷**不会重跑初始化。发布前按[数据库变更记录](docs/database/database-change-log.md)核对三份迁移的执行顺序、旧下载同步批次与有效资料重复组，并检查应用账号权限；先备份、在副本演练，再用管理员账号迁移。直接修改 `.env` 的 MySQL 密码不会修改已有数据库用户密码。
+**已有数据库或数据卷**需要在发布前补齐缺失的迁移。先备份并在副本演练，再用管理员账号核对旧下载同步批次、有效资料重复组和 `resource.revision`。直接修改 `.env` 的 MySQL 密码不会修改已有数据库用户密码。 [数据库变更记录](docs/database/database-change-log.md)
 
 ### 4. DNS、HTTPS 与证书续期
 

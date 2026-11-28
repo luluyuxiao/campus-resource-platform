@@ -18,6 +18,7 @@ Redis 6+ ──┘                          │
 | --- | --- |
 | `sql/init.sql` | MySQL 初始化脚本 |
 | `sql/migrations/20260714_download_delta_sync_idempotency.sql` | 已有数据库的下载增量同步幂等化迁移 |
+| `sql/migrations/20261128_resource_revision.sql` | 已有资料表的版本字段迁移 |
 | `campus-resource-platform/` | Spring Boot 后端，含 `mvnw.cmd` |
 | `frontend/` | Vue 3 + Vite 演示前端 |
 | `docs/api/api-reference.md` | 后端接口文档 |
@@ -51,7 +52,7 @@ mysql -u root -p -e "source $initSql"
 
 ### 3.2 已有数据库升级
 
-首次初始化仍执行 `sql/init.sql`。若数据库已在运行旧版本，应在部署新后端前执行以下安全步骤：
+首次初始化执行 `sql/init.sql`。已有库需对照[数据库变更记录](database/database-change-log.md)补齐未执行的迁移。旧版下载增量协议升级按以下步骤处理：
 
 1. 停止旧版本后端的下载增量定时任务，避免旧、新批次协议并行执行。
 2. 使用 Redis 客户端检查 `crp:stats:resource:download:syncing:active` 是否遗留字段；若存在，先人工核对该批次是否已经落库，再决定清理或补偿，**不得直接启用新版本自动重试**。
@@ -71,6 +72,22 @@ foreach ($migrationFile in $migrationFiles) {
 ```
 
 三份迁移分别补齐下载增量幂等表、用户文件授权和有效资料防重约束，均支持在正确结构上重复执行。任一步失败必须停止发布，不得跳过后继续启动新版本后端。
+
+**升级到支持资料版本的后端时**，先停止旧后端并备份 `resource` 表。从仓库根目录打开 MySQL 客户端，明确连接后端 `MYSQL_URL` 指向的实例和库。默认库名是 `campus_resource_platform`。在客户端查询：
+
+```sql
+SELECT DATABASE(), @@hostname, @@port;
+SHOW COLUMNS FROM resource LIKE 'revision';
+```
+
+仅当查询确认当前是目标库且字段不存在时，执行一次以下迁移。重复导入 `sql/init.sql` 不会为旧表补列。
+
+```sql
+SOURCE sql/migrations/20261128_resource_revision.sql;
+SHOW COLUMNS FROM resource LIKE 'revision';
+```
+
+字段应为 `bigint`、`Null=NO`、`Default=0`。重新启动后端后，复测原失败接口，并请求 `/api/v1/search/resources?pageSize=1` 验证资料查询。就绪检查的 MySQL `UP` 只验证连接可用。
 
 命令会提示输入密码。不要把密码写入文档、Git、`.env.example` 或提交信息。
 
@@ -345,6 +362,7 @@ npm run build
 | 现象 | 排查与处理 |
 | --- | --- |
 | 后端无法连接 MySQL | 检查 MySQL 服务、`MYSQL_URL`、用户名和密码；先用 MySQL 客户端验证连接 |
+| MySQL 报 `Unknown column 'revision' in 'field list'` | 核对后端实际连接的库，按第 3.2 节备份并补跑 `20261128_resource_revision.sql` |
 | 后端无法连接 Redis | 用 `Test-NetConnection` 检查主机与 6379 端口，再检查 `REDIS_HOST`、端口和密码 |
 | 8080 被占用 | `Get-NetTCPConnection -LocalPort 8080` 查找旧进程；关闭旧进程或设置 `SERVER_PORT` |
 | 前端显示服务端异常 | 先请求 `http://127.0.0.1:8080/api/v1/health`；确认 `VITE_API_BASE_URL=/api/v1` |
