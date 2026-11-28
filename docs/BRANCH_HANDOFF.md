@@ -3,6 +3,7 @@
 ## 2026-11-28 CampusHub Phase 1 管理员权限时效
 
 - 在 `codex/campushub-phase1` 接续 `f593098`。`AdminAuthorization` 与 `UserMapper` 负责当前角色和状态复核，现有用户表与令牌格式兼容。隔离环境全量 `mvn clean verify` 276 项通过，七个后台入口分别验证降权、禁用和拒绝后的副作用。 [测试](campushub/TEST_REPORT.md#phase-1-管理员权限时效)
+- 下载 Lua 计数沿用现有 Redis Key 和 TTL，写入明确失败才清理本次标记；客户端未获确认也保留有效票据。后端 278 项和前端 103 项通过，确认 3 次 Redis 增量完整落库。 [下载测试](campushub/TEST_REPORT.md#phase-1-下载计数原子化)
 
 ## 2026-11-28 CampusHub Phase 0
 

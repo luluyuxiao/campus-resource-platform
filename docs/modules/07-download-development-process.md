@@ -2,7 +2,11 @@
 
 ## 2026-11-28 下载增量游标读取
 
-`DownloadDeltaSyncServiceImpl` 用 `HashOperations.scan` 读取已隔离 UUID 的 Hash，默认每轮最多检查 500 个字段。游标关闭后才删除无效字段。正数但非标准十进制的字段保留并报警，避免数字别名共用 MySQL 幂等键。合法字段按原协议在事务提交后确认，锁、指针、表和 API 沿用已有设计。后续下载去重与计数的命令间窗口另行复现和修复。 [测试](../campushub/TEST_REPORT.md) · [Redis 设计](../05-redis-design.md)
+`DownloadDeltaSyncServiceImpl` 用 `HashOperations.scan` 读取已隔离 UUID 的 Hash，默认每轮最多检查 500 个字段。游标关闭后才删除无效字段。正数但非标准十进制的字段保留并报警，避免数字别名共用 MySQL 幂等键。合法字段按原协议在事务提交后确认。 [测试](../campushub/TEST_REPORT.md) · [Redis 设计](../05-redis-design.md)
+
+## 2026-11-28 去重与下载增量原子化
+
+`DownloadServiceImpl` 签票后调用 `lua/download-count.lua`，一次执行去重和 `HINCRBY`，明确失败时撤销刚创建的标记。`ResourceDetailView` 和 `MyDownloadsView` 展示统计确认结果，票据和下载文件均按原接口处理。真实 Redis 错型、整数溢出、并发签票与 MySQL 对账已通过，旧版仍可读相同的 Redis Key 和表结构。 [验证与回退边界](../campushub/TEST_REPORT.md)
 
 > 本文档遵循 `docs/AGENTS.md` 第 24 节《模块开发流程文档规范》生成。
 > 当前状态：**首版主功能已完成（步骤 1–8、10–11 已完成，步骤 9 测试待补充）**。已落地 `DownloadRecord` 实体、`DownloadRecordMapper`、`RedisKeyConstants` 下载 Key、`DownloadRateLimiter` 限流器、`DownloadService` + `DownloadServiceImpl`、`DownloadTicketVO` / `MyDownloadRecordVO`、`DownloadController` 三接口、`FileStorageService.loadAsResource` 文件流读取和所有相关文档同步。待补充下载模块针对性测试（按新规范每小功能须先测试后提交）。
@@ -313,7 +317,7 @@ Controller 只负责接收请求、取路径参数、绑定分页参数、返回
 6. 校验资料 `isApproved()`；非通过抛 `RESOURCE_STATUS_INVALID(40901)`。
 7. `FileInfoMapper.selectNormalById` 校验文件存在且正常；否则抛 `RESOURCE_NOT_FOUND(40401)` 或 `SERVER_ERROR(50001)`。
 8. 写入 `download_record`（`download_status = 1`），回填自增 `id`。
-9. 查询去重 Key：不存在则本次计入下载量与热度，写入 `delta` Hash（`HINCRBY +1`）并设去重 Key + TTL，`counted = true`；已存在则 `counted = false`。
+9. 执行原子计数脚本。确认写入增量后返回 `counted = true` 并尝试记热度，重复或未确认时返回 `false`，保持已签发票据。
 10. 组装 `DownloadTicketVO`（含 `downloadUrl` 指向 5.2 接口）返回。
 
 ### 10.2 下载文件流

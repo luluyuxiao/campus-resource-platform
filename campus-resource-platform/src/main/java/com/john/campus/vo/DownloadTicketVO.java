@@ -8,8 +8,8 @@ package com.john.campus.vo;
  * @param resourceId       被下载资料 ID
  * @param fileId           被下载文件 ID
  * @param downloadUrl      文件流下载地址，指向 /api/v1/download-records/{id}/file
- * @param expireSeconds    下载地址有效期（秒），首版暂不实现过期机制，预留字段
- * @param counted          本次下载是否计入了下载量统计（去重期内重复下载不计入）
+ * @param expireSeconds    一次性下载票据有效期（秒）
+ * @param counted          Redis 是否确认接纳了本次签票的下载增量
  */
 public record DownloadTicketVO(
         Long downloadRecordId,

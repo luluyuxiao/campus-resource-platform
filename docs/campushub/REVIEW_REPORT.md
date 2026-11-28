@@ -7,7 +7,7 @@
 | 1 收藏 Set 不完整 | 已修复。`FavoriteServiceImpl#getFavoriteStatus` 走用户资料唯一索引，不读取旧集合。 | 复用资料生命周期验收的两条历史收藏和恢复并发测试。 |
 | 2 收藏取消并发与缓存漂移 | 已修复关系查询。`FavoriteServiceImpl#favorite` 的关系及计数同事务，恢复零影响时使用当前读。榜单热度仍是提交后的派生数据。 | 重跑真实 MySQL 恢复并发，保持一次计数。独立观察榜单副作用。 |
 | 3 下载同步整 Hash 读取 | P2，红测复现。`DownloadDeltaSyncServiceImpl#readValidBatchDeltas` 基线通过 `entries` 获取全部成员，再限制持久化规模。 | 改 HSCAN 后验证重复、上限、关闭、异常重试、损坏数据和真服务多轮对账。Redis 响应量另测。 |
-| 4 SET NX 与 HINCRBY 分开 | P1，源码确认故障窗口。`DownloadServiceImpl#tryCountDownload` 第一次命令成功后进程或 Redis 异常，会留去重 Key 并漏记。 | 下一独立任务先注入两个命令之间的故障做红测，再设计原子 Lua、命令错误补偿和响应丢失语义。Redis 持久化仍需单独评估。 |
+| 4 SET NX 与 HINCRBY 分开 | P1 已修复。旧包真实复现统计 Hash 写入失败造成重试漏记。`DownloadServiceImpl#tryCountDownload` 现调用一个 Lua 脚本。 | 明确失败时在脚本里删除本次标记，客户端超时只返回未确认。错型、溢出、并发与落库验收通过。 [验证](TEST_REPORT.md) |
 | 5 用户和 IP 两层限流 | 语义取舍。`DownloadRateLimiterImpl#checkDownloadLimit` 先检查用户再检查 IP，IP 拒绝仍占用户额度，现有行为符合请求尝试计数。 | 补 NAT 多账号隔离与 Redis 不可用测试，按产品是否要求原子配额决定改动。 |
 | 6 下载票据简化 | 保留。`DownloadServiceImpl#consumeDownloadTicket` 使用用户、记录和版本绑定的一次性比较删除，已覆盖历史同文件重审。 | 保留过期窗口；迁移兼容长期不再使用时再删旧记录值分支。 |
 | 7 事务提交后缓存删除失败 | 权限边界已修复，回收另有 P2 运维风险。`ResourceServiceImpl#getPublicDetail` 先查 MySQL 状态和版本，`ResourceDetailCacheServiceImpl#invalidate` 的失败由日志和 TTL 收敛。 | 用模拟删除失败的旧缓存验证门禁，再采集失败率和陈旧键数量衡量是否需要补偿。 |
@@ -26,3 +26,7 @@
 ## Phase 1 管理员授权复审
 
 独立审查确认审核和总榜重建的七个入口均经过共享授权，账号查询只返回是否匹配，失败时终止业务。回滚用例用正常管理员通过权限检查后，让 MySQL 触发器拒绝审核流水写入。审查另指出集成测试脚本重建 `user` 的风险，修复后在首个 `@Sql` 之前核对实际数据库名属于专用审核测试库。
+
+## Phase 1 下载计数复审
+
+独立审查确认脚本只删除当前执行取得的标记，客户端超时时保留 Redis 结果，榜单只在计数确认后更新。两处下载页面改以统计是否确认提示。Redis 竞争用例与真实 MySQL 排空分别验证，串行基准在每组结束后删除该组的合成 Key。该基准只报告计数路径的实测延迟。 [下载测试](TEST_REPORT.md#phase-1-下载计数原子化)

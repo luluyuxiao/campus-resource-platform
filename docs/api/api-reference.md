@@ -1257,7 +1257,7 @@ Authorization: Bearer eyJhbG...
 | `downloadRecordId` | 下载记录 ID，请求文件流时作为路径参数 |
 | `downloadUrl` | 文件流下载地址 |
 | `downloadTicket` | 一次性下载票据，与签发时的资料版本绑定。仅在本次响应中返回，使用后立即失效 |
-| `counted` | `true` 表示本次下载计入了下载量；去重期内重复下载返回 `false` |
+| `counted` | `true` 表示 Redis 已确认本次签票的统计增量；重复请求、写入失败或结果未知时返回 `false` |
 | `expireSeconds` | 一次性下载票据有效期，当前为 60 秒 |
 
 实现说明：
@@ -1266,9 +1266,9 @@ Authorization: Bearer eyJhbG...
 - 校验资料存在且为 `APPROVED`，否则拒绝。
 - 文件保护开启时先确认物理文件健康；异常或恢复中返回 `50301`，不写下载成功记录、不签发票据。
 - 写入 `download_record`（`download_status = 1`）。
-- 通过 Redis `SETNX` 去重 Key（TTL 10 分钟）判断是否计入下载量。
-- 下载量增量写 Redis Hash `crp:stats:resource:download:delta`，不在本接口直接 `UPDATE resource.download_count`；后续定时任务以 UUID 隔离批次和 MySQL 幂等明细安全同步，接口请求与响应不变。
-- 仅当去重与增量写入均成功时，排行榜模块对四周期热门资料 ZSet 执行 `ZINCRBY +5`；Redis 热度更新异常不影响已成功的下载记录。
+- 签票后用 Redis Lua 一次执行去重 Key（TTL 10 分钟）与 Hash 增量。确定写入失败时撤销本次去重标记，客户端超时保留 Redis 状态，已签发票据依然返回。
+- 增量由定时任务使用 UUID 批次和 MySQL 幂等明细同步；`counted` 反映 Redis 签票统计确认，实际取流、MySQL 落库、榜单热度分别完成。
+- 确认增量后才对四周期热门资料更新热度，热度异常单独处理。 [测试与故障验证](../campushub/TEST_REPORT.md)
 
 可能的错误码：
 

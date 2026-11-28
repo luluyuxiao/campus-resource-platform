@@ -519,9 +519,9 @@ RedisKeyConstants.downloadDedup(userId, resourceId)
 已落地内容：
 
 - `DownloadRateLimiter` 接口 + `DownloadRateLimiterImpl`：ZSet 滑动窗口 + Lua 原子脚本，用户维度每分钟 10 次、IP 维度每分钟 30 次，限流窗口 60 秒，Key TTL = 窗口 + 60 秒。
-- `DownloadServiceImpl.tryCountDownload`：`SETNX` 去重 Key（TTL 10 分钟），首次下载 `HINCRBY delta +1`，命中期内允许下载但不重复计入下载量。
+- `DownloadServiceImpl.tryCountDownload` 在 `lua/download-count.lua` 中执行 `SET NX EX 600` 与 `HINCRBY`。命中时返回 0 并保留原 TTL，写入失败时由脚本仅删除刚创建的去重标记并返回错误。Redis 脚本执行期间命令不交错，运行时错误需要显式补偿。 [Redis Lua API](https://redis.io/docs/latest/develop/programmability/lua-api/)
 - 限流失败关闭策略：Redis 异常时抛 `RATE_LIMITED` 拒绝请求，防止限流绕过。
-- 去重 Redis 异常：fail-open，只记日志跳过计数，不阻断下载主流程。
+- 客户端未获脚本成功响应时记录告警并返回未确认计数，已签发票据依然返回。超时后由原标记约束下一次计数，应用不补删。脚本沿用应用的单实例 Redis，授权账号需具有 `SET`、`HINCRBY` 和补偿用 `DEL` 权限。旧标记按原 TTL 失效，部署时所有写入实例需切换后才关闭旧命令窗口。
 
 与本节设计一致：ZSet 滑动窗口、Lua 原子性、去重 String + TTL、限流阈值均按设计落地。
 
@@ -631,7 +631,7 @@ RedisKeyConstants.DOWNLOAD_DELTA           // "crp:stats:resource:download:delta
 
 已落地内容：
 
-- `DownloadServiceImpl.tryCountDownload`：首次下载（去重 Key 命中前）执行 `HINCRBY crp:stats:resource:download:delta {resourceId} 1`。
+- 成功签票后，首次计数由去重脚本写入 `crp:stats:resource:download:delta`。`RENAME` 隔离批次与脚本串行执行，增量要么进入旧批次，要么写入下一份实时 Hash。
 - Hash **不设 TTL**，与本节设计一致，防止定时任务异常时统计丢失。
 - 下载失败不写增量。
 - `RankingSyncTask` → `DownloadDeltaSyncServiceImpl`：每 60 秒触发一次同步，使用 Redisson 看门狗锁、UUID 批次 Lua 隔离、MySQL 事务累加和提交后 `HDEL` 确认。

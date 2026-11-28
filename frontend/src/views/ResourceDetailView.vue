@@ -126,7 +126,7 @@ async function startDownload() {
     const file = await downloadFile(record.downloadRecordId, record.downloadTicket)
 
     saveDownloadBlob(file.blob, file.fileName)
-    downloadNotice.value = record.counted ? '下载已开始，本次下载已计入统计。' : '下载已开始，重复下载未重复计入统计。'
+    downloadNotice.value = record.counted ? '下载已开始，本次下载已计入统计。' : '下载已开始，本次下载未确认计入统计。'
   } catch (error) {
     // 42901 等业务错误在请求层已保留后端 message，页面不伪造限流文案。
     downloadError.value = error instanceof Error ? error.message : '下载失败'

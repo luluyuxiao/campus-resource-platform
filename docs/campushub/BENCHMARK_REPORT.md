@@ -1,4 +1,4 @@
-# Phase 0 性能基准
+# CampusHub 性能基准
 
 ## 实验条件
 
@@ -50,3 +50,20 @@ python3 tests/performance/run.py --context PATH_TO_ISOLATED_CONTEXT \
 本地证据留在 Git 忽略目录 `tmp/campushub-phase0-20261128/`，包括 JMX、JTL、汇总 JSON、Redis 响应统计与重启对账。
 
 队列积压、上传吞吐、Redis 命中率、JVM 峰值、数据库连接池、Elasticsearch、Feed 及 RAG 指标各自到阶段验收时采样。 [路线图](PROJECT_ROADMAP.md)
+
+## Phase 1 下载计数 Redis 路径对照
+
+2026-11-28，沿用上文机器和 Redis 8.4.0。专用 Redis Unix socket 单连接，脚本提前加载，每个场景先预热 100 次，再按交替顺序各执行 5 轮，每轮 2,000 次。首次场景使用唯一去重键，重复场景使用相同的有效标记。每轮核对增量后删除合成键。下表按每轮指标取中位数，耗时含 Redis 往返与 Python RESP 解析。
+
+| 场景 | 旧版网络命令 → Lua 网络命令 | P50 微秒，旧 → 新 | P95 微秒，旧 → 新 |
+| --- | --- | --- | --- |
+| 首次计数 | 2 → 1 | 20.29 → 12.50 | 29.79 → 24.96 |
+| 已去重 | 1 → 1 | 10.46 → 10.67 | 14.29 → 16.29 |
+
+首次少一次 Redis 往返，重复场景的 P95 略高。数据只覆盖单机串行计数路径，应用接口容量仍按包含限流、数据库和文件传输的独立压测评估。
+
+```bash
+python3 tests/performance/bench_download_count.py --operations 2000 --runs 5
+```
+
+运行证据留在 Git 忽略目录 `tmp/campushub-phase1-20261128/`。 [故障与并发测试](TEST_REPORT.md#phase-1-下载计数原子化)

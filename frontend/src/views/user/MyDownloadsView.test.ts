@@ -67,6 +67,6 @@ describe('MyDownloadsView', () => {
     expect(createDownloadRecord).toHaveBeenCalledWith(20001)
     expect(downloadFile).toHaveBeenCalledWith(60002, 'history-ticket')
     expect(saveDownloadBlob).toHaveBeenCalledWith(expect.any(Blob), '数据结构.pdf')
-    expect(wrapper.text()).toContain('重复下载未重复计入统计')
+    expect(wrapper.text()).toContain('本次下载未确认计入统计')
   })
 })

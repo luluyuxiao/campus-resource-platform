@@ -30,12 +30,13 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Service;
 
 /**
@@ -54,6 +55,8 @@ public class DownloadServiceImpl implements DownloadService {
      * 同用户同资料重复下载去重 TTL，10 分钟内同一用户下载同一资料不重复计入下载量和热度。
      */
     private static final Duration DEDUP_TTL = Duration.ofMinutes(10);
+    private static final RedisScript<Long> COUNT_DOWNLOAD_SCRIPT =
+            RedisScript.of(new ClassPathResource("lua/download-count.lua"), Long.class);
     /**
      * 票据只覆盖前端完成第二步文件请求所需的短窗口，过期后必须重新经过下载限流。
      */
@@ -159,7 +162,7 @@ public class DownloadServiceImpl implements DownloadService {
         // 去重判断：去重 Key 命中期内不重复计入下载量，但允许下载本身。
         boolean counted = tryCountDownload(userId, resourceId);
         if (counted) {
-            // 只有 SETNX 去重和 Hash 增量都成功后才记热度，避免重复下载把排行分数放大。
+            // 只在确认本次创建去重标记并写入增量后记录热度。
             recordDownloadHeatSafely(resourceId);
         }
 
@@ -321,24 +324,18 @@ public class DownloadServiceImpl implements DownloadService {
     }
 
     /**
-     * 去重 + 下载量增量：SETNX 写去重 Key → 新下载则 HINCRBY 下载量增量 Hash。
-     * Redis 异常时不阻断下载主流程，只记录日志并跳过计数，避免 Redis 故障放大为下载不可用。
-     *
-     * @return true 表示本次下载被计入下载量统计，false 表示去重期内重复下载或 Redis 异常跳过
+     * 原子写入去重标记和增量。Lua 在确定写入失败时撤销本次标记；通信异常时结果可能未知，
+     * 客户端保留 Redis 状态，后续请求继续按同一去重窗口判断。
      */
     private boolean tryCountDownload(Long userId, Long resourceId) {
         String dedupKey = RedisKeyConstants.downloadDedup(userId, resourceId);
         try {
-            Boolean firstTime = stringRedisTemplate.opsForValue()
-                    .setIfAbsent(dedupKey, "1", DEDUP_TTL.toSeconds(), TimeUnit.SECONDS);
-            if (Boolean.TRUE.equals(firstTime)) {
-                stringRedisTemplate.opsForHash()
-                        .increment(RedisKeyConstants.DOWNLOAD_DELTA, String.valueOf(resourceId), 1);
-                return true;
-            }
-            return false;
+            Long counted = stringRedisTemplate.execute(COUNT_DOWNLOAD_SCRIPT,
+                    List.of(dedupKey, RedisKeyConstants.DOWNLOAD_DELTA),
+                    String.valueOf(DEDUP_TTL.toSeconds()), String.valueOf(resourceId));
+            return Long.valueOf(1L).equals(counted);
         } catch (RuntimeException ex) {
-            log.warn("下载去重或增量统计失败，跳过计数: userId={}, resourceId={}", userId, resourceId, ex);
+            log.warn("下载增量未获确认: userId={}, resourceId={}", userId, resourceId, ex);
             return false;
         }
     }

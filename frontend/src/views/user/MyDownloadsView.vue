@@ -72,7 +72,7 @@ async function redownload(resourceId: number) {
 
     // fileName 已由下载 API 从响应头解析，不能前端猜测或拼接存储路径。
     saveDownloadBlob(file.blob, file.fileName)
-    downloadNotice.value = record.counted ? '下载已开始，本次下载已计入统计。' : '下载已开始，重复下载未重复计入统计。'
+    downloadNotice.value = record.counted ? '下载已开始，本次下载已计入统计。' : '下载已开始，本次下载未确认计入统计。'
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '下载失败'
   } finally {

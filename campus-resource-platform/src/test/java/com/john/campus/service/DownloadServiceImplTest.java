@@ -26,7 +26,7 @@ import com.john.campus.service.impl.DownloadServiceImpl;
 import com.john.campus.vo.DownloadTicketVO;
 import java.io.ByteArrayInputStream;
 import java.time.Duration;
-import java.util.concurrent.TimeUnit;
+import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -34,16 +34,20 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.ArgumentCaptor;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.data.redis.core.HashOperations;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.data.redis.core.script.RedisScript;
 
 /**
  * 下载热度联动测试：热度必须依赖既有去重成功结果，不能因重复下载或排行榜异常影响下载凭证创建。
  */
 @ExtendWith(MockitoExtension.class)
 class DownloadServiceImplTest {
+
+    private static final List<String> COUNT_KEYS = List.of(
+            RedisKeyConstants.downloadDedup(10001L, 100L), RedisKeyConstants.DOWNLOAD_DELTA);
 
     @Mock
     private DownloadRecordMapper downloadRecordMapper;
@@ -63,8 +67,6 @@ class DownloadServiceImplTest {
     private RankingService rankingService;
     @Mock
     private ValueOperations<String, String> valueOperations;
-    @Mock
-    private HashOperations<String, Object, Object> hashOperations;
 
     private DownloadService downloadService;
 
@@ -100,10 +102,8 @@ class DownloadServiceImplTest {
 
     @Test
     void firstDeduplicatedDownloadShouldRecordHeat() {
-        when(valueOperations.setIfAbsent(
-                RedisKeyConstants.downloadDedup(10001L, 100L), "1", 600L, TimeUnit.SECONDS)).thenReturn(true);
-        when(stringRedisTemplate.opsForHash()).thenReturn(hashOperations);
-        when(hashOperations.increment(RedisKeyConstants.DOWNLOAD_DELTA, "100", 1)).thenReturn(1L);
+        when(stringRedisTemplate.execute(any(RedisScript.class), eq(COUNT_KEYS), eq("600"), eq("100")))
+                .thenReturn(1L);
 
         DownloadTicketVO result = downloadService.createDownloadRecord(100L, "127.0.0.1", "JUnit");
 
@@ -115,8 +115,8 @@ class DownloadServiceImplTest {
 
     @Test
     void repeatedDownloadShouldNotRecordHeatAgain() {
-        when(valueOperations.setIfAbsent(
-                RedisKeyConstants.downloadDedup(10001L, 100L), "1", 600L, TimeUnit.SECONDS)).thenReturn(false);
+        when(stringRedisTemplate.execute(any(RedisScript.class), eq(COUNT_KEYS), eq("600"), eq("100")))
+                .thenReturn(0L);
 
         DownloadTicketVO result = downloadService.createDownloadRecord(100L, "127.0.0.1", "JUnit");
 
@@ -126,10 +126,8 @@ class DownloadServiceImplTest {
 
     @Test
     void rankingFailureShouldNotFailSuccessfulDownload() {
-        when(valueOperations.setIfAbsent(
-                RedisKeyConstants.downloadDedup(10001L, 100L), "1", 600L, TimeUnit.SECONDS)).thenReturn(true);
-        when(stringRedisTemplate.opsForHash()).thenReturn(hashOperations);
-        when(hashOperations.increment(RedisKeyConstants.DOWNLOAD_DELTA, "100", 1)).thenReturn(1L);
+        when(stringRedisTemplate.execute(any(RedisScript.class), eq(COUNT_KEYS), eq("600"), eq("100")))
+                .thenReturn(1L);
         org.mockito.Mockito.doThrow(new RuntimeException("redis unavailable"))
                 .when(rankingService).recordResourceDownload(100L);
 
@@ -137,6 +135,31 @@ class DownloadServiceImplTest {
 
         assertThat(result.counted()).isTrue();
         verify(downloadRecordMapper).insert(any());
+    }
+
+    @Test
+    void unknownCountResultShouldStillReturnTicketWithoutDeletingMarkerOrUpdatingHeat() {
+        when(stringRedisTemplate.execute(any(RedisScript.class), eq(COUNT_KEYS), eq("600"), eq("100")))
+                .thenThrow(new QueryTimeoutException("fixture count response timeout"));
+
+        DownloadTicketVO result = downloadService.createDownloadRecord(100L, "127.0.0.1", "JUnit");
+
+        assertThat(result.counted()).isFalse();
+        assertThat(result.downloadTicket()).hasSize(43);
+        verify(stringRedisTemplate, never()).delete(COUNT_KEYS.get(0));
+        verify(rankingService, never()).recordResourceDownload(100L);
+    }
+
+    @Test
+    void failedTicketIssueShouldNotRunTheCountingScript() {
+        when(valueOperations.setIfAbsent(anyString(), eq("revision:0"), eq(Duration.ofSeconds(60))))
+                .thenReturn(false);
+
+        assertThatThrownBy(() -> downloadService.createDownloadRecord(100L, "127.0.0.1", "JUnit"))
+                .isInstanceOf(BusinessException.class)
+                .extracting("code").isEqualTo(ErrorCode.SERVER_ERROR.getCode());
+        verify(stringRedisTemplate, never()).execute(any(RedisScript.class), eq(COUNT_KEYS), eq("600"), eq("100"));
+        verify(rankingService, never()).recordResourceDownload(100L);
     }
 
     @Test

@@ -3,6 +3,7 @@
 ## CampusHub Phase 1 管理员权限时效（2026-11-28）
 
 - 审核与手动重建总榜的七个入口同时校验令牌的原始管理员角色和 MySQL 当前角色、账号状态。隔离环境真实令牌在降权和禁用后共 14 次均被拒绝，后端 276 项回归通过。 [验收](campushub/TEST_REPORT.md#phase-1-管理员权限时效)
+- 下载去重与计数使用 Lua 原子执行，真实错型、溢出、并发和 MySQL 增量对账通过。后端 278 项、前端 103 项通过，两处前端下载提示已同步。 [下载测试](campushub/TEST_REPORT.md#phase-1-下载计数原子化) · [性能对照](campushub/BENCHMARK_REPORT.md#phase-1-下载计数-redis-路径对照)
 
 ## CampusHub Phase 0（2026-11-28）
 
