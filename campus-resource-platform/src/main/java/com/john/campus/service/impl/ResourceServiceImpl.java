@@ -250,13 +250,8 @@ public class ResourceServiceImpl implements ResourceService {
 
         // 只查主键、状态和版本。Redis 失效失败时，旧快照不能越过 MySQL 的可见性边界。
         Resource visibility = requirePublic(resourceMapper.selectVisibilityById(resourceId));
-        ResourceDetailVO detail = resourceDetailCacheService.getOrLoad(resourceId,
+        return resourceDetailCacheService.getOrLoad(resourceId, visibility.getRevision(),
                 () -> loadPublicDetailFromDatabase(resourceId));
-        if (detail.revision() == visibility.getRevision()) return detail;
-
-        ResourceDetailVO current = loadPublicDetailFromDatabase(resourceId);
-        resourceDetailCacheService.cachePublicDetail(current);
-        return current;
     }
 
     private void validateResourceId(Long resourceId) {

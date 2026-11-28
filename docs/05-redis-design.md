@@ -77,6 +77,8 @@ crp:stats:resource:download:delta
 
 当前已在公开详情接口落地：`ResourceServiceImpl` 把 MySQL 查询封装为 loader，`ResourceDetailCacheServiceImpl.getOrLoad` 统一负责 Cache Aside、每资料互斥锁、二次检查、JSON 序列化、TTL、坏值治理、故障降级和审核状态变更后的事务提交后同锁 DELETE，与 getOrLoad 回填互斥。
 
+删除失败后的补偿由下一次公开详情读取触发。MySQL 先确认资料公开并返回当前 `revision`，Redis 首读和锁内复查都匹配该版本。仍未命中时只由持锁请求回源和修复较旧快照。等待锁失败时直接回源。非公开资料由 MySQL 拒绝，空闲旧 Key 按原 TTL 回收。 [验证](campushub/TEST_REPORT.md#详情缓存版本补偿)
+
 ### 4.1 Key 设计
 
 ```text
@@ -160,7 +162,7 @@ String，存储 JSON 字符串。
                                                  降级直接 DELETE
 ```
 
-`invalidate()` 与 `getOrLoad()` 使用**同一把 Redisson 每资料锁**（`crp:lock:resource:detail:{id}`），保证 DELETE 和回填之间严格有序——要么在回填之前完成，要么等回填结束后再删，不会在回填过程中交错执行。
+`invalidate()` 与 `getOrLoad()` 使用同一把 Redisson 每资料锁 `crp:lock:cache:resource:detail:{id}`。两者持锁时 DELETE 和回填串行。锁超时降级删除或看门狗失锁时，后续读取仍由 MySQL 版本门禁保护。
 
 锁超时（2秒）、线程中断或 Redisson 异常时降级为直接 `stringRedisTemplate.delete()`，接受极低概率的脏缓存窗口；此时依赖 TTL（30 分钟 + 0~5 分钟随机抖动，最长约 35 分钟）兜底过期。
 

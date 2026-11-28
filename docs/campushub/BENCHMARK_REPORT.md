@@ -67,3 +67,14 @@ python3 tests/performance/bench_download_count.py --operations 2000 --runs 5
 ```
 
 运行证据留在 Git 忽略目录 `tmp/campushub-phase1-20261128/`。 [故障与并发测试](TEST_REPORT.md#phase-1-下载计数原子化)
+
+## 详情缓存修复并发对照
+
+两个打包版本依次在同一隔离服务上接受 12 路并发公开详情请求。读取时 Redis 留有 revision 1，MySQL 已重新发布 revision 3。测试视图在完整详情读取中注入 350 毫秒延迟，按 SQL digest 统计全量查询，按合成详情 Key 的 Redis 通知统计写入。延迟为故障注入场景观测，不是正常流量分位。
+
+| 版本 | 成功请求 | 完整 MySQL 查询 | 详情缓存写入 | P50 毫秒 | 最大毫秒 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 修复前 | 12 | 11 | 12 | 388.80 | 742.75 |
+| 修复后 | 12 | 1 | 1 | 404.05 | 417.00 |
+
+另一次运行观察到旧版完整查询 12 次，新版 1 次。该轮只用来对照查询，详情写入数量采用上表的 Key 级通知。原始记录留在 `tmp/campushub-cache-repair-20261128/`。 [修复测试](TEST_REPORT.md#详情缓存版本补偿)

@@ -10,7 +10,7 @@
 | 4 SET NX 与 HINCRBY 分开 | P1 已修复。旧包真实复现统计 Hash 写入失败造成重试漏记。`DownloadServiceImpl#tryCountDownload` 现调用一个 Lua 脚本。 | 明确失败时在脚本里删除本次标记，客户端超时只返回未确认。错型、溢出、并发与落库验收通过。 [验证](TEST_REPORT.md) |
 | 5 用户和 IP 两层限流 | 语义取舍。`DownloadRateLimiterImpl#checkDownloadLimit` 先检查用户再检查 IP，IP 拒绝仍占用户额度，现有行为符合请求尝试计数。 | 补 NAT 多账号隔离与 Redis 不可用测试，按产品是否要求原子配额决定改动。 |
 | 6 下载票据简化 | 保留。`DownloadServiceImpl#consumeDownloadTicket` 使用用户、记录和版本绑定的一次性比较删除，已覆盖历史同文件重审。 | 保留过期窗口；迁移兼容长期不再使用时再删旧记录值分支。 |
-| 7 事务提交后缓存删除失败 | 权限边界已修复，回收另有 P2 运维风险。`ResourceServiceImpl#getPublicDetail` 先查 MySQL 状态和版本，`ResourceDetailCacheServiceImpl#invalidate` 的失败由日志和 TTL 收敛。 | 用模拟删除失败的旧缓存验证门禁，再采集失败率和陈旧键数量衡量是否需要补偿。 |
+| 7 事务提交后缓存删除失败 | 已补访问时修复。`ResourceServiceImpl#getPublicDetail` 先查状态和版本，两次缓存检查均使用该版本。 | 保留旧 Key 模拟删除失败，验证待审核拒绝及重审后多请求合并回源。 [验收](TEST_REPORT.md#详情缓存版本补偿) |
 | 8 文件孤儿 | P2，源码确认。`FileServiceImpl` 在文件写入和数据库最终提交之间存在进程崩溃窗口。 | Phase 2 用持久上传状态、隔离暂存、宽限期和双向对账。验证文件成功但 DB 失败时仍可恢复且不误删引用对象。 |
 | 9 排行榜分页漂移 | P2，源码确认。`RankingServiceImpl` 和 `HotRankingMaintenanceServiceImpl` 使用可变 ZSet 的 offset 扫描，分数换位时可能重复或跳过。 | 构造跨批次更新对照，先在公开列表内按 ID 去重，是否要求候选完全稳定由产品语义决定。 |
 | 10 重建与快照 | P2，取舍和待实验。总榜 `RENAME` 和实时写由同一读写锁协调，MySQL 下载增量未同步时，重建基准可能短暂偏低。 | 注入重建竞争，观测延迟、队列和快照滞后。对账 Redis、MySQL 及 pending 批次。 |
@@ -36,3 +36,7 @@
 审查指出初选 SDK 存在官方已披露的高危漏洞，交付版本改用 MinIO Java `9.0.4`，匹配 OkHttp JVM 及 Kotlin 运行时后重跑构建和真实服务。读取以数据库存储类型为准，发生不确定提交时保留对象。桶策略和实际身份通过 6 MiB 上传验证，已有本地任务继续过滤为本地文件。 [官方安全公告](https://github.com/minio/minio-java/security/advisories/GHSA-h7rh-xfpj-hpcm) · [真实服务验收](TEST_REPORT.md#phase-2-私有对象存储兼容读写)
 
 服务端安全复核将测试用的社区版本限定为隔离用途。部署文档明确生产制品需独立验证；该限制和 Java SDK 版本分别检查。 [部署安全边界](OBJECT_STORAGE.md#启用与复验)
+
+## 详情缓存版本补偿复审
+
+独立审查确认公开状态门禁优先，两次 Redis 读取精确匹配版本，回填保持在锁内。旧请求不删除合法新版快照。Redis 重启或看门狗失锁时可能发生旧快照写入，随后读取仍需 MySQL 版本门禁并可再次修复。滚动部署中旧实例继续执行原回填路径，整批切换后应复测。 [测试](TEST_REPORT.md#详情缓存版本补偿)

@@ -7,7 +7,6 @@ import com.john.campus.entity.Resource;
 import com.john.campus.service.ResourceDetailCacheService;
 import com.john.campus.vo.ResourceDetailVO;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ThreadLocalRandom;
@@ -104,13 +103,14 @@ public class ResourceDetailCacheServiceImpl implements ResourceDetailCacheServic
     }
 
     /**
-     * 热点 miss 使用每资料互斥锁收口二次检查和回填；竞争、线程中断或 Redisson 异常时只执行一次 loader，
-     * 且绝不在锁外回填，从而避免慢请求在审核失效之后重新写入旧快照。
+     * 结构合法的旧快照也按未命中处理；回填复用失效路径的资料锁。
+     * 锁不可用时只回源，以免在锁外覆盖其他请求写入的版本。
      */
     @Override
-    public ResourceDetailVO getOrLoad(long resourceId, Supplier<ResourceDetailVO> loader) {
+    public ResourceDetailVO getOrLoad(long resourceId, long expectedRevision, Supplier<ResourceDetailVO> loader) {
         Objects.requireNonNull(loader, "公开资料详情 loader 不能为空");
-        Optional<ResourceDetailVO> cachedDetail = getPublicDetail(resourceId);
+        Optional<ResourceDetailVO> cachedDetail = getPublicDetail(resourceId)
+                .filter(detail -> detail.revision() == expectedRevision);
         if (cachedDetail.isPresent()) {
             return cachedDetail.get();
         }
@@ -139,13 +139,17 @@ public class ResourceDetailCacheServiceImpl implements ResourceDetailCacheServic
         }
 
         try {
-            Optional<ResourceDetailVO> doubleCheckedDetail = getPublicDetail(resourceId);
-            if (doubleCheckedDetail.isPresent()) {
-                return doubleCheckedDetail.get();
+            Optional<ResourceDetailVO> snapshot = getPublicDetail(resourceId);
+            Optional<ResourceDetailVO> matching = snapshot.filter(detail -> detail.revision() == expectedRevision);
+            if (matching.isPresent()) {
+                return matching.get();
             }
             // loader 可能抛出 BusinessException；此处不捕获、不重试，确保原错误语义和单次数据库执行。
             ResourceDetailVO loadedDetail = loader.get();
-            cachePublicDetail(loadedDetail);
+            if (loadedDetail != null && loadedDetail.revision() == expectedRevision
+                    && snapshot.map(detail -> detail.revision() < expectedRevision).orElse(true)) {
+                cachePublicDetail(loadedDetail);
+            }
             return loadedDetail;
         } finally {
             releaseResourceLock(resourceLock, resourceId, "公开详情回源");
@@ -155,10 +159,8 @@ public class ResourceDetailCacheServiceImpl implements ResourceDetailCacheServic
     /**
      * 写入前重新构造公共快照，强制把 favorited 置空，防止任何调用方误把当前用户状态放入共享缓存。
      */
-    @Override
-    public void cachePublicDetail(ResourceDetailVO resourceDetail) {
-        if (resourceDetail == null
-                || resourceDetail.resourceId() == null
+    private void cachePublicDetail(ResourceDetailVO resourceDetail) {
+        if (resourceDetail.resourceId() == null
                 || resourceDetail.resourceId() <= 0
                 || !Integer.valueOf(Resource.STATUS_APPROVED).equals(resourceDetail.status())) {
             log.warn("跳过不符合公开语义的资料详情缓存写入");

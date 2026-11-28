@@ -1,5 +1,9 @@
 # 分支交接记录
 
+## 2026-11-28 CampusHub 详情缓存版本补偿
+
+- `codex/campushub-cache-repair` 接续 `2d236b5`。旧缓存通过 MySQL 公开版本和同一把 Redisson 锁在读取时修复，原 Redis Key、TTL 和 HTTP 响应兼容。后端 284 项通过，真实 Redis 和 MySQL 完成并发对照。 [测试](campushub/TEST_REPORT.md#详情缓存版本补偿)
+
 ## 2026-11-28 CampusHub Phase 2 对象存储
 
 - `codex/campushub-phase2` 接续 `1ed2b99`。保留现有文件记录与表结构，默认本地写，私有 MinIO 可单独启用读写和回退写入。`mvn clean verify` 281 项通过，真实 MinIO、MySQL 与 Redis 完成本地及对象双路径演练。 [启用与回退](campushub/OBJECT_STORAGE.md)

@@ -111,12 +111,12 @@ class ResourceServiceImplCacheTest {
     void getPublicDetailShouldReturnCacheHitAfterCheckingDatabaseVisibility() {
         ResourceDetailVO cached = buildDetail();
         when(resourceMapper.selectVisibilityById(100L)).thenReturn(buildApprovedResource());
-        when(cacheService.getOrLoad(eq(100L), any())).thenReturn(cached);
+        when(cacheService.getOrLoad(eq(100L), eq(0L), any())).thenReturn(cached);
 
         assertThat(resourceService.getPublicDetail(100L)).isSameAs(cached);
         verify(resourceMapper).selectVisibilityById(100L);
         verifyNoInteractions(categoryMapper);
-        verify(cacheService).getOrLoad(eq(100L), any());
+        verify(cacheService).getOrLoad(eq(100L), eq(0L), any());
     }
 
     @Test
@@ -125,7 +125,8 @@ class ResourceServiceImplCacheTest {
         Category category = new Category();
         category.setId(10L);
         category.setCategoryName("计算机基础");
-        when(cacheService.getOrLoad(eq(100L), any())).thenAnswer(invocation -> load(invocation.getArgument(1)));
+        when(cacheService.getOrLoad(eq(100L), eq(0L), any()))
+                .thenAnswer(invocation -> load(invocation.getArgument(2)));
         when(resourceMapper.selectVisibilityById(100L)).thenReturn(resource);
         when(resourceMapper.selectById(100L)).thenReturn(resource);
         when(categoryMapper.selectEnabledById(10L)).thenReturn(category);
@@ -136,7 +137,7 @@ class ResourceServiceImplCacheTest {
         assertThat(result.categoryName()).isEqualTo("计算机基础");
         assertThat(result.tags()).containsExactly("Java", "并发");
         assertThat(result.status()).isEqualTo(Resource.STATUS_APPROVED);
-        verify(cacheService).getOrLoad(eq(100L), any());
+        verify(cacheService).getOrLoad(eq(100L), eq(0L), any());
     }
 
     @Test
@@ -160,23 +161,39 @@ class ResourceServiceImplCacheTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting("code")
                 .isEqualTo(ErrorCode.RESOURCE_STATUS_INVALID.getCode());
-        verifyNoInteractions(categoryMapper);
+        verifyNoInteractions(categoryMapper, cacheService);
     }
 
     @Test
-    void getPublicDetailShouldRefreshStaleSnapshotAfterReapproval() {
+    void reapprovalShouldNeverWriteSnapshotOutsideTheSharedCacheLock() {
         Resource current = buildApprovedResource();
         current.setRevision(3L);
         current.setTitle("管理员已通过新版");
         when(resourceMapper.selectVisibilityById(100L)).thenReturn(current);
         when(resourceMapper.selectById(100L)).thenReturn(current);
-        when(cacheService.getOrLoad(eq(100L), any())).thenReturn(buildDetail());
+        when(cacheService.getOrLoad(eq(100L), eq(3L), any()))
+                .thenAnswer(invocation -> load(invocation.getArgument(2)));
 
         ResourceDetailVO result = resourceService.getPublicDetail(100L);
 
         assertThat(result.title()).isEqualTo("管理员已通过新版");
         assertThat(result.revision()).isEqualTo(3L);
-        verify(cacheService).cachePublicDetail(result);
+        verify(cacheService).getOrLoad(eq(100L), eq(3L), any());
+    }
+
+    @Test
+    void shouldRejectWhenTheDatabaseLoaderObservesConcurrentUnpublishing() {
+        Resource offline = buildApprovedResource();
+        offline.setStatus(Resource.STATUS_OFFLINE);
+        when(resourceMapper.selectVisibilityById(100L)).thenReturn(buildApprovedResource());
+        when(resourceMapper.selectById(100L)).thenReturn(offline);
+        when(cacheService.getOrLoad(eq(100L), eq(0L), any()))
+                .thenAnswer(invocation -> load(invocation.getArgument(2)));
+
+        assertThatThrownBy(() -> resourceService.getPublicDetail(100L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("code").isEqualTo(ErrorCode.RESOURCE_STATUS_INVALID.getCode());
+        verifyNoInteractions(categoryMapper);
     }
 
     private Resource buildApprovedResource() {

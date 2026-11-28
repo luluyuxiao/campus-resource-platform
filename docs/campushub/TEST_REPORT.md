@@ -55,3 +55,11 @@
 | `docker compose config --quiet` | 基础及 MinIO 合并配置均通过。实际链路使用原生编译服务，Compose 镜像未启动。 |
 
 浏览器沿用既有上传、审核和下载交互。分片会话、断点续传、回收和桶恢复分别后续验收。 [对象存储部署](OBJECT_STORAGE.md)
+
+## 详情缓存版本补偿
+
+- 修复前，`ResourceServiceImplCacheTest#reapprovalShouldNeverWriteSnapshotOutsideTheSharedCacheLock` 的红测因 `ResourceServiceImpl.java:258` 在锁外回填而失败。修复后，公开详情的完整查询经缓存服务同一把锁协调。
+- `mvn verify` 通过 284 项。用例覆盖旧快照、锁内已出现新版、较新缓存保护、锁超时、写入失败以及回源观察到下架。
+- 真实 HTTP 对照复用隔离 MySQL、Redis 与打包应用。先令 Redis 保存旧公开内容，数据库变回待审且保留缓存，两个版本均拒绝请求。重新发布后发起 12 路请求，两个版本均返回新标题和 revision 3。新版只执行一次完整 MySQL 详情查询与一次详情 Key 回填。 [性能记录](BENCHMARK_REPORT.md#详情缓存修复并发对照)
+
+该方式在公开访问时修复快照。Redis 重启、失锁或空闲资料仍有 TTL 回收，MySQL 可见性和版本门禁继续生效。 [独立复审](REVIEW_REPORT.md#详情缓存版本补偿复审)

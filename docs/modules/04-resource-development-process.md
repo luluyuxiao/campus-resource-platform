@@ -250,8 +250,8 @@ Controller 只负责接收请求、触发参数校验和返回统一响应；业
 
 1. 请求进入 `GET /api/v1/resources/{resourceId}`。
 2. `WebMvcConfig` 使用 `/api/v1/resources/*` 排除该公开详情路径的 JWT 拦截。
-3. Service 校验资料 ID 后调用缓存 Service 的 `getOrLoad`；首次合法命中直接返回公共快照且不加锁。
-4. miss 最多等待约 2 秒获取每资料 Redisson 锁；持锁后二次检查，仍 miss 才执行一次 MySQL loader 并回填。
+3. Service 按主键确认 MySQL 中的公开状态与版本，再调用 `getOrLoad`。Redis 快照版本相同时直接返回。
+4. 缓存缺失或版本不符时最多等待约 2 秒获取每资料锁，持锁复查后才回源。回填限于同一公开版本，保留已读到的较新快照。 [版本补偿验收](../campushub/TEST_REPORT.md#详情缓存版本补偿)
 5. 锁竞争或 Redisson 异常时直接执行 loader 返回但不回填，避免锁外慢请求写回旧状态。
 6. loader 只允许返回 `status = 1 APPROVED`；资料不存在或状态不可见时原样返回 `40401` / `40901` 且不写负缓存。
 

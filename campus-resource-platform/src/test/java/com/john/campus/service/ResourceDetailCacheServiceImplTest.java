@@ -78,7 +78,7 @@ class ResourceDetailCacheServiceImplTest {
         when(valueOperations.get(CACHE_KEY)).thenReturn(objectMapper.writeValueAsString(cached));
         AtomicInteger loaderCalls = new AtomicInteger();
 
-        ResourceDetailVO result = lockedCacheService().getOrLoad(RESOURCE_ID, () -> {
+        ResourceDetailVO result = lockedCacheService().getOrLoad(RESOURCE_ID, 0L, () -> {
             loaderCalls.incrementAndGet();
             return buildDetail(RESOURCE_ID, Resource.STATUS_APPROVED, null);
         });
@@ -89,18 +89,17 @@ class ResourceDetailCacheServiceImplTest {
     }
 
     @Test
-    void getOrLoadShouldUseSecondCacheHitWithoutCallingLoader() throws Exception {
-        ResourceDetailVO cachedByOtherThread = buildDetail(RESOURCE_ID, Resource.STATUS_APPROVED, null);
+    void getOrLoadShouldUseCurrentVersionAfterLockingEvenWhenTheFirstReadWasStale() throws Exception {
+        ResourceDetailVO stale = buildDetail(RESOURCE_ID, Resource.STATUS_APPROVED, null);
+        ResourceDetailVO cachedByOtherThread = buildDetail(RESOURCE_ID, Resource.STATUS_APPROVED, null, 3L);
         when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
         when(valueOperations.get(CACHE_KEY))
-                .thenReturn(null)
+                .thenReturn(objectMapper.writeValueAsString(stale))
                 .thenReturn(objectMapper.writeValueAsString(cachedByOtherThread));
-        when(redissonClient.getLock("crp:lock:cache:resource:detail:100")).thenReturn(resourceLock);
-        when(resourceLock.tryLock(2_000L, TimeUnit.MILLISECONDS)).thenReturn(true);
-        when(resourceLock.isHeldByCurrentThread()).thenReturn(true);
+        stubAcquiredLock();
         AtomicInteger loaderCalls = new AtomicInteger();
 
-        ResourceDetailVO result = lockedCacheService().getOrLoad(RESOURCE_ID, () -> {
+        ResourceDetailVO result = lockedCacheService().getOrLoad(RESOURCE_ID, 3L, () -> {
             loaderCalls.incrementAndGet();
             return buildDetail(RESOURCE_ID, Resource.STATUS_APPROVED, null);
         });
@@ -112,16 +111,15 @@ class ResourceDetailCacheServiceImplTest {
     }
 
     @Test
-    void getOrLoadShouldLoadOnceBackfillWhileLockedAndUnlock() throws Exception {
-        ResourceDetailVO loaded = buildDetail(RESOURCE_ID, Resource.STATUS_APPROVED, true);
+    void staleCacheShouldReloadOnceAndBackfillWhileLocked() throws Exception {
+        ResourceDetailVO stale = buildDetail(RESOURCE_ID, Resource.STATUS_APPROVED, null);
+        ResourceDetailVO loaded = buildDetail(RESOURCE_ID, Resource.STATUS_APPROVED, true, 3L);
         when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
-        when(valueOperations.get(CACHE_KEY)).thenReturn(null);
-        when(redissonClient.getLock("crp:lock:cache:resource:detail:100")).thenReturn(resourceLock);
-        when(resourceLock.tryLock(2_000L, TimeUnit.MILLISECONDS)).thenReturn(true);
-        when(resourceLock.isHeldByCurrentThread()).thenReturn(true);
+        when(valueOperations.get(CACHE_KEY)).thenReturn(objectMapper.writeValueAsString(stale));
+        stubAcquiredLock();
         AtomicInteger loaderCalls = new AtomicInteger();
 
-        ResourceDetailVO result = lockedCacheService().getOrLoad(RESOURCE_ID, () -> {
+        ResourceDetailVO result = lockedCacheService().getOrLoad(RESOURCE_ID, 3L, () -> {
             loaderCalls.incrementAndGet();
             return loaded;
         });
@@ -136,6 +134,34 @@ class ResourceDetailCacheServiceImplTest {
     }
 
     @Test
+    void repairShouldPreserveNewerCacheWhenTheRequestObservedAnOlderVersion() throws Exception {
+        ResourceDetailVO cached = buildDetail(RESOURCE_ID, Resource.STATUS_APPROVED, null, 3L);
+        ResourceDetailVO loaded = buildDetail(RESOURCE_ID, Resource.STATUS_APPROVED, null);
+        when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(valueOperations.get(CACHE_KEY)).thenReturn(objectMapper.writeValueAsString(cached));
+        stubAcquiredLock();
+
+        ResourceDetailVO result = lockedCacheService().getOrLoad(RESOURCE_ID, 0L, () -> loaded);
+
+        assertThat(result).isSameAs(loaded);
+        verify(stringRedisTemplate, never()).delete(CACHE_KEY);
+        verify(valueOperations, never()).set(any(), any(), any(Duration.class));
+    }
+
+    @Test
+    void lookupShouldReturnNewerDatabaseResultAndDeferBackfillToThatVersion() throws Exception {
+        ResourceDetailVO loaded = buildDetail(RESOURCE_ID, Resource.STATUS_APPROVED, null, 3L);
+        when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(valueOperations.get(CACHE_KEY)).thenReturn(null);
+        stubAcquiredLock();
+
+        ResourceDetailVO result = lockedCacheService().getOrLoad(RESOURCE_ID, 0L, () -> loaded);
+
+        assertThat(result).isSameAs(loaded);
+        verify(valueOperations, never()).set(any(), any(), any(Duration.class));
+    }
+
+    @Test
     void getOrLoadShouldUnlockWhenLoaderThrows() throws Exception {
         when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
         when(valueOperations.get(CACHE_KEY)).thenReturn(null);
@@ -144,7 +170,7 @@ class ResourceDetailCacheServiceImplTest {
         when(resourceLock.isHeldByCurrentThread()).thenReturn(true);
 
         assertThatThrownBy(() -> lockedCacheService().getOrLoad(
-                RESOURCE_ID, () -> { throw new IllegalArgumentException("loader failed"); }))
+                RESOURCE_ID, 0L, () -> { throw new IllegalArgumentException("loader failed"); }))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("loader failed");
         verify(resourceLock).unlock();
@@ -152,21 +178,24 @@ class ResourceDetailCacheServiceImplTest {
     }
 
     @Test
-    void lockTimeoutShouldLoadOnceWithoutBackfillOrUnlock() throws Exception {
+    void staleSnapshotAndLockTimeoutShouldLoadCurrentVersionWithoutBackfill() throws Exception {
+        ResourceDetailVO stale = buildDetail(RESOURCE_ID, Resource.STATUS_APPROVED, null);
         when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
-        when(valueOperations.get(CACHE_KEY)).thenReturn(null);
+        when(valueOperations.get(CACHE_KEY)).thenReturn(objectMapper.writeValueAsString(stale));
         when(redissonClient.getLock("crp:lock:cache:resource:detail:100")).thenReturn(resourceLock);
         when(resourceLock.tryLock(2_000L, TimeUnit.MILLISECONDS)).thenReturn(false);
         AtomicInteger loaderCalls = new AtomicInteger();
 
-        ResourceDetailVO result = lockedCacheService().getOrLoad(RESOURCE_ID, () -> {
+        ResourceDetailVO result = lockedCacheService().getOrLoad(RESOURCE_ID, 3L, () -> {
             loaderCalls.incrementAndGet();
-            return buildDetail(RESOURCE_ID, Resource.STATUS_APPROVED, null);
+            return buildDetail(RESOURCE_ID, Resource.STATUS_APPROVED, null, 3L);
         });
 
         assertThat(result.resourceId()).isEqualTo(RESOURCE_ID);
+        assertThat(result.revision()).isEqualTo(3L);
         assertThat(loaderCalls).hasValue(1);
         verify(valueOperations, never()).set(any(), any(), any(Duration.class));
+        verify(stringRedisTemplate, never()).delete(CACHE_KEY);
         verify(resourceLock, never()).unlock();
     }
 
@@ -178,7 +207,7 @@ class ResourceDetailCacheServiceImplTest {
         when(resourceLock.tryLock(2_000L, TimeUnit.MILLISECONDS)).thenThrow(new InterruptedException("interrupted"));
         AtomicInteger loaderCalls = new AtomicInteger();
 
-        ResourceDetailVO result = lockedCacheService().getOrLoad(RESOURCE_ID, () -> {
+        ResourceDetailVO result = lockedCacheService().getOrLoad(RESOURCE_ID, 0L, () -> {
             loaderCalls.incrementAndGet();
             return buildDetail(RESOURCE_ID, Resource.STATUS_APPROVED, null);
         });
@@ -197,7 +226,7 @@ class ResourceDetailCacheServiceImplTest {
                 .thenThrow(new IllegalStateException("redisson unavailable"));
         AtomicInteger loaderCalls = new AtomicInteger();
 
-        ResourceDetailVO result = lockedCacheService().getOrLoad(RESOURCE_ID, () -> {
+        ResourceDetailVO result = lockedCacheService().getOrLoad(RESOURCE_ID, 0L, () -> {
             loaderCalls.incrementAndGet();
             return buildDetail(RESOURCE_ID, Resource.STATUS_APPROVED, null);
         });
@@ -231,10 +260,11 @@ class ResourceDetailCacheServiceImplTest {
     @Test
     void cachePublicDetailShouldRemoveUserStateAndUseJitteredTtl() throws Exception {
         when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
+        stubAcquiredLock();
         ArgumentCaptor<String> jsonCaptor = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<Duration> ttlCaptor = ArgumentCaptor.forClass(Duration.class);
 
-        cacheService.cachePublicDetail(buildDetail(RESOURCE_ID, Resource.STATUS_APPROVED, true));
+        lockedCacheService().getOrLoad(RESOURCE_ID, 0L, () -> buildDetail(RESOURCE_ID, Resource.STATUS_APPROVED, true));
 
         verify(valueOperations).set(eq(CACHE_KEY), jsonCaptor.capture(), ttlCaptor.capture());
         ResourceDetailVO cached = objectMapper.readValue(jsonCaptor.getValue(), ResourceDetailVO.class);
@@ -283,14 +313,14 @@ class ResourceDetailCacheServiceImplTest {
     }
 
     @Test
-    void redisWriteFailureShouldNotAffectCaller() {
+    void redisWriteFailureShouldNotAffectCaller() throws Exception {
         when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
+        stubAcquiredLock();
         doThrow(new IllegalStateException("redis unavailable"))
                 .when(valueOperations).set(eq(CACHE_KEY), any(String.class), any(Duration.class));
 
-        assertThatCode(() -> cacheService.cachePublicDetail(
-                buildDetail(RESOURCE_ID, Resource.STATUS_APPROVED, null)))
-                .doesNotThrowAnyException();
+        ResourceDetailVO loaded = buildDetail(RESOURCE_ID, Resource.STATUS_APPROVED, null);
+        assertThat(lockedCacheService().getOrLoad(RESOURCE_ID, 0L, () -> loaded)).isSameAs(loaded);
     }
 
     @Test
@@ -324,6 +354,10 @@ class ResourceDetailCacheServiceImplTest {
     }
 
     private ResourceDetailVO buildDetail(long resourceId, int status, Boolean favorited) {
+        return buildDetail(resourceId, status, favorited, 0L);
+    }
+
+    private ResourceDetailVO buildDetail(long resourceId, int status, Boolean favorited, long revision) {
         return new ResourceDetailVO(
                 resourceId,
                 "Java 并发笔记",
@@ -338,7 +372,13 @@ class ResourceDetailCacheServiceImplTest {
                 5L,
                 new BigDecimal("88.50"),
                 LocalDateTime.of(2026, 8, 7, 10, 0),
-                favorited, 0L);
+                favorited, revision);
+    }
+
+    private void stubAcquiredLock() throws InterruptedException {
+        when(redissonClient.getLock(RedisKeyConstants.resourceDetailLock(RESOURCE_ID))).thenReturn(resourceLock);
+        when(resourceLock.tryLock(2_000L, TimeUnit.MILLISECONDS)).thenReturn(true);
+        when(resourceLock.isHeldByCurrentThread()).thenReturn(true);
     }
 
     private ResourceDetailCacheService lockedCacheService() {
