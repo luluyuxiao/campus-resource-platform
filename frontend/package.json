@@ -10,11 +10,11 @@
     "test:unit": "vitest run"
   },
   "dependencies": {
-    "axios": "^1.18.1",
+    "axios": "^1.20.0",
     "element-plus": "^2.14.3",
     "pdfjs-dist": "6.5.438",
     "spark-md5": "^3.0.2",
-    "vue": "^3.5.39",
+    "vue": "^3.5.42",
     "vue-router": "^5.1.0"
   },
   "devDependencies": {
@@ -25,7 +25,7 @@
     "axios-mock-adapter": "^2.1.0",
     "happy-dom": "^20.10.6",
     "typescript": "~6.0.2",
-    "vite": "^8.1.1",
+    "vite": "^8.1.6",
     "vitest": "^4.1.10",
     "vue-tsc": "^3.3.5"
   }

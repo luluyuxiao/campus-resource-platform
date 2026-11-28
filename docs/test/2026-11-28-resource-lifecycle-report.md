@@ -10,8 +10,9 @@
 | 前端 | 从 `frontend` 运行 `NODE_OPTIONS=--no-experimental-webstorage npm run test:unit` 和 `npm run build` | 33 个文件的 103 项通过，TypeScript 与 Vite 生产构建通过。现有应用入口仍触发 Vite 分块体积提示。 |
 | MySQL 并发 | `AuditServiceDatabaseIntegrationTest` | 编辑和审核争抢同一版本时只提交一方。8 线程恢复同一收藏均成功，数据库只增加一次计数，另一条历史收藏仍可查到。 |
 | 数据库升降级 | 基线初始化脚本加一条历史拒绝资料，再执行 `20261128_resource_revision.sql`，单独验证版本列导出与恢复 | 业务标题和状态保留，版本回填为 0。模拟 DDL 回滚和重新加列后，导出的示例版本 4 可恢复。新库初始化用于独立 HTTP 联调。 |
-| 真实 HTTP 与 Redis | 注册三类测试账号，上传 PDF，执行审核、文件访问、版本提升、收藏、票据和删除请求 | 非所有者读改拒绝，替换为未经授权的文件拒绝，普通用户读待审 PDF 拒绝。待审期间公开详情、搜索及历史展示均不暴露新版。重审通过后，旧下载票据仍失效，新票据可下载原件。逻辑删除重试成功，审核流水保留。 |
+| 真实 HTTP 与 Redis | 注册三类测试账号，上传 PDF，执行审核、文件访问、版本提升、收藏、票据和删除请求 | 非所有者读改和普通用户读待审 PDF 被拒绝。私有编辑响应禁止缓存。未授权文件和活动资料重复文件无法替换，合法替换后管理员读取到新原件。待审期间公开详情、搜索及历史展示均不暴露新版。重审通过后旧下载票据仍失效，新票据可下载原件。逻辑删除重试成功，审核流水保留。 |
 | Chrome 与 Nginx | Playwright CLI 驱动本机 Chrome，连接项目静态服务配置的回环副本 | 渲染两页 PDF，中文页面加载 `UniGB-UCS2-H.bcmap`，下载原件与上传 SHA-256 一致。通过页面拒绝后，上传者修改并重提再删除。PDF Worker 响应为 `application/javascript`，许可证路径返回 200。 |
+| 前端依赖公告 | `npm ci`、`npm audit --omit=dev`、`npm audit --json` | 更新 Axios、Vue、Vite 及相关传递依赖后，生产依赖审计从 8 项降为 0。完整开发依赖图仍报告 8 项，涉及 Vitest、Happy DOM 和其他开发工具。升级后的锁文件已重新执行全量前端测试、构建和 Chrome 验收。 |
 
 使用 `MYSQL_TEST_URL` 指向自己新建的测试库。MySQL 测试会重建该库的表。Node 26 执行 Vitest 时使用上述参数，由 Happy DOM 提供测试用 `localStorage`。测试复跑可参考 `AuditServiceDatabaseIntegrationTest`、`ResourceServiceImplCacheTest`、`ReviewManagementView.test.ts`、`UploadView.test.ts` 与 `MyUploadsView.test.ts`。
 

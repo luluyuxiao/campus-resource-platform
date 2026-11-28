@@ -1013,7 +1013,7 @@ GET /api/v1/admin/resources/20001/audit-records
 
 ## 7. 收藏模块
 
-本节已按当前 `FavoriteController`、`FavoriteServiceImpl`、Mapper 和 VO 同步。四个接口均需要登录；收藏关系以 MySQL `favorite` 表为准，Redis Set 仅用于收藏状态缓存。
+四个接口均需要登录。收藏关系查询使用 MySQL `favorite` 表的用户和资料唯一索引，排行榜仍使用 Redis 热度数据。
 
 ### 7.1 收藏资料
 
@@ -1254,7 +1254,7 @@ Authorization: Bearer eyJhbG...
 | --- | --- |
 | `downloadRecordId` | 下载记录 ID，请求文件流时作为路径参数 |
 | `downloadUrl` | 文件流下载地址 |
-| `downloadTicket` | 一次性下载票据；仅在本次响应中返回，使用后立即失效 |
+| `downloadTicket` | 一次性下载票据，与签发时的资料版本绑定。仅在本次响应中返回，使用后立即失效 |
 | `counted` | `true` 表示本次下载计入了下载量；去重期内重复下载返回 `false` |
 | `expireSeconds` | 一次性下载票据有效期，当前为 60 秒 |
 
