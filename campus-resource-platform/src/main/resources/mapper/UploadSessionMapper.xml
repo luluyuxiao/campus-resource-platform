@@ -1,0 +1,155 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.john.campus.mapper.UploadSessionMapper">
+    <sql id="sessionColumns">
+        id, owner_id, file_name, file_ext, file_size, file_md5, part_size, part_count,
+        state, file_id, second_upload, expires_at,
+        expires_at &gt; CURRENT_TIMESTAMP(6) AS active,
+        lease_until IS NOT NULL AND lease_until &gt; CURRENT_TIMESTAMP(6) AS lease_active
+    </sql>
+
+    <select id="verifySchema" resultType="java.lang.Integer">
+        SELECT 1 FROM file_upload_session u
+        JOIN file_upload_part p ON p.session_id = u.id
+        JOIN file_upload_attempt a ON a.session_id = u.id AND a.retained_file = FALSE
+        WHERE u.staging_cleaned_at IS NULL LIMIT 0
+    </select>
+
+    <select id="lockActiveOwner" resultType="java.lang.Long">
+        SELECT id FROM user WHERE id = #{ownerId} AND status = 1 FOR UPDATE
+    </select>
+
+    <select id="findReusable" resultType="com.john.campus.mapper.UploadSessionMapper$Session">
+        SELECT <include refid="sessionColumns"/>
+        FROM file_upload_session
+        WHERE owner_id = #{ownerId} AND file_name = #{name} AND file_size = #{size}
+          AND manifest_sha256 = #{manifest} AND state IN (0, 1, 2)
+          AND expires_at &gt; CURRENT_TIMESTAMP(6)
+        ORDER BY created_at DESC LIMIT 1
+    </select>
+
+    <select id="countOpen" resultType="int">
+        SELECT COUNT(*) FROM file_upload_session
+        WHERE owner_id = #{ownerId} AND state IN (0, 1) AND expires_at &gt; CURRENT_TIMESTAMP(6)
+    </select>
+
+    <insert id="insertSession">
+        INSERT INTO file_upload_session
+            (id, owner_id, file_name, file_ext, file_size, file_md5, manifest_sha256, part_size, part_count, expires_at)
+        VALUES (#{id}, #{ownerId}, #{fileName}, #{fileExt}, #{fileSize}, #{fileMd5}, #{manifestSha256},
+            #{partSize}, #{partCount}, DATE_ADD(CURRENT_TIMESTAMP(6), INTERVAL 24 HOUR))
+    </insert>
+
+    <insert id="insertParts">
+        INSERT INTO file_upload_part (session_id, part_number, part_sha256) VALUES
+        <foreach collection="hashes" item="hash" index="number" separator=",">
+            (#{id}, #{number}, #{hash})
+        </foreach>
+    </insert>
+
+    <select id="get" resultType="com.john.campus.mapper.UploadSessionMapper$Session">
+        SELECT <include refid="sessionColumns"/>
+        FROM file_upload_session WHERE id = #{id} AND owner_id = #{ownerId}
+          AND EXISTS (SELECT 1 FROM user WHERE user.id = #{ownerId} AND user.status = 1)
+    </select>
+
+    <select id="lock" resultType="com.john.campus.mapper.UploadSessionMapper$Session">
+        SELECT <include refid="sessionColumns"/>
+        FROM file_upload_session WHERE id = #{id} AND owner_id = #{ownerId}
+          AND EXISTS (SELECT 1 FROM user WHERE user.id = #{ownerId} AND user.status = 1)
+        FOR UPDATE
+    </select>
+
+    <select id="parts" resultType="com.john.campus.mapper.UploadSessionMapper$Part">
+        SELECT part_number, part_sha256, ready FROM file_upload_part WHERE session_id = #{id} ORDER BY part_number
+    </select>
+
+    <select id="part" resultType="com.john.campus.mapper.UploadSessionMapper$Part">
+        SELECT part_number, part_sha256, ready
+        FROM file_upload_part WHERE session_id = #{id} AND part_number = #{number}
+    </select>
+
+    <update id="confirmPart">
+        UPDATE file_upload_part p JOIN file_upload_session u ON u.id = p.session_id
+        SET p.ready = TRUE
+        WHERE p.session_id = #{id} AND p.part_number = #{number} AND u.owner_id = #{ownerId}
+          AND u.state = 0 AND u.expires_at &gt; CURRENT_TIMESTAMP(6)
+    </update>
+
+    <update id="setAttempt">
+        UPDATE file_upload_session SET state = 1, attempt_id = #{attempt},
+            lease_until = DATE_ADD(CURRENT_TIMESTAMP(6), INTERVAL 10 MINUTE)
+        WHERE id = #{id} AND owner_id = #{ownerId} AND expires_at &gt; CURRENT_TIMESTAMP(6)
+          AND (state = 0 OR (state = 1 AND lease_until &lt;= CURRENT_TIMESTAMP(6)))
+    </update>
+
+    <update id="invalidatePart">
+        UPDATE file_upload_part p JOIN file_upload_session u ON u.id = p.session_id
+        SET p.ready = FALSE
+        WHERE p.session_id = #{id} AND p.part_number = #{number}
+          AND u.state = 1 AND u.attempt_id = #{attempt}
+    </update>
+
+    <insert id="insertAttempt">
+        INSERT INTO file_upload_attempt (id, session_id, object_key) VALUES (#{attempt}, #{id}, #{key})
+    </insert>
+
+    <update id="publish">
+        UPDATE file_upload_session SET state = 2, file_id = #{fileId}, second_upload = #{secondUpload},
+            lease_until = NULL, expires_at = DATE_ADD(CURRENT_TIMESTAMP(6), INTERVAL 24 HOUR)
+        WHERE id = #{id} AND owner_id = #{ownerId} AND state = 1 AND attempt_id = #{attempt}
+    </update>
+
+    <update id="release">
+        UPDATE file_upload_session SET state = 0, attempt_id = NULL, lease_until = NULL
+        WHERE id = #{id} AND state = 1 AND attempt_id = #{attempt}
+    </update>
+
+    <update id="cancel">
+        UPDATE file_upload_session SET state = 3
+        WHERE id = #{id} AND owner_id = #{ownerId} AND state = 0 AND expires_at &gt; CURRENT_TIMESTAMP(6)
+    </update>
+
+    <update id="expireBatch">
+        UPDATE file_upload_session SET state = 4
+        WHERE expires_at &lt;= CURRENT_TIMESTAMP(6)
+          AND (state = 0 OR (state = 1 AND lease_until &lt;= CURRENT_TIMESTAMP(6)))
+        ORDER BY expires_at LIMIT 20
+    </update>
+
+    <select id="findStagingForCleanup" resultType="com.john.campus.mapper.UploadSessionMapper$Session">
+        SELECT <include refid="sessionColumns"/>
+        FROM file_upload_session
+        WHERE state IN (2, 3, 4) AND (
+          (staging_cleaned_at IS NULL AND updated_at &lt;= DATE_SUB(CURRENT_TIMESTAMP(6), INTERVAL 10 MINUTE))
+          OR staging_cleaned_at &lt;= DATE_SUB(CURRENT_TIMESTAMP(6), INTERVAL 24 HOUR)
+        )
+        ORDER BY COALESCE(staging_cleaned_at, updated_at) LIMIT 4
+    </select>
+
+    <update id="markStagingCleaned">
+        UPDATE file_upload_session SET staging_cleaned_at = CURRENT_TIMESTAMP(6)
+        WHERE id = #{id} AND state IN (2, 3, 4)
+    </update>
+
+    <select id="findAttemptsForCleanup" resultType="com.john.campus.mapper.UploadSessionMapper$UnusedAttempt">
+        SELECT a.id, a.object_key, u.file_md5, u.file_size
+        FROM file_upload_attempt a JOIN file_upload_session u ON u.id = a.session_id
+        WHERE a.retained_file = FALSE AND a.created_at &lt;= DATE_SUB(CURRENT_TIMESTAMP(6), INTERVAL 15 MINUTE)
+          AND (a.checked_at IS NULL OR a.checked_at &lt;= DATE_SUB(CURRENT_TIMESTAMP(6), INTERVAL 24 HOUR))
+          AND (u.state != 1 OR NOT (u.attempt_id &lt;=&gt; a.id))
+        ORDER BY COALESCE(a.checked_at, a.created_at) LIMIT 20
+    </select>
+
+    <update id="markAttemptChecked">
+        UPDATE file_upload_attempt SET checked_at = CURRENT_TIMESTAMP(6), retained_file = #{retained}
+        WHERE id = #{id} AND retained_file = FALSE
+    </update>
+
+    <select id="isInactiveAttempt" resultType="boolean">
+        SELECT EXISTS (
+            SELECT 1 FROM file_upload_attempt a JOIN file_upload_session u ON a.session_id = u.id
+            WHERE a.id = #{id} AND (u.state != 1 OR NOT (u.attempt_id &lt;=&gt; a.id))
+        )
+    </select>
+</mapper>

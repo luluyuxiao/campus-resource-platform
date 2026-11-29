@@ -67,7 +67,8 @@ class FileServiceImplTest {
                 fileMd5CacheService,
                 fileAuthorizationService,
                 fileContentValidator,
-                fileAvailabilityService);
+                fileAvailabilityService,
+                null);
         UserContextHolder.set(new LoginUser(USER_ID, 1, "file-authorization-test-jti"));
     }
 

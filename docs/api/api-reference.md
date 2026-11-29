@@ -348,6 +348,21 @@
 
 客户端必须同时保存本次返回的 Access 和 Refresh，替换旧凭据，不能反复使用旧 Refresh：已知旧摘要重放会删除整个会话；随机猜测不会撤销合法会话。前端仅在业务40103时刷新并最多重放一次，认证接口自身不得递归刷新。完整响应与生命周期见 [认证指南](../modules/01-auth-token-lifecycle.md)。
 
+### 分片上传
+
+所有入口需要登录。开启方式、容量和回退见对象存储文档。仍使用 `fileId` 创建或编辑资料。
+
+| 方法 | URL（相对 `/api/v1/files/upload-sessions`） | 请求与结果 |
+| --- | --- | --- |
+| GET | `/config` | 返回 `enabled`、`partSize` 与 `maxFileSize`。 |
+| POST | `/` | JSON 传 `fileName`、`fileSize`、`fileMd5` 和按编号排列的 `partSha256` 字符串数组。复用当前用户同名且摘要一致的有效会话，返回会话及已上传编号。 |
+| GET | `/{id}` | 返回 `sessionId`、`state`、`partSize`、`partCount`、`uploadedParts`、可空 `fileId` 和 `expiresAt`。 |
+| PUT | `/{id}/parts/{number}` | 从 0 开始编号。发送 `application/octet-stream` 和 `X-Part-SHA256`，分片大小与清单一致。 |
+| POST | `/{id}/complete` | 分片齐全后合并。返回文件上传 DTO，已完成时返回同一文件 ID。 |
+| DELETE | `/{id}` | 取消开放会话，重复取消成功。合并已经开始时可查询结果。 |
+
+状态 `0` 为开放、`1` 为合并、`2` 为完成、`3` 为取消、`4` 为过期。错误 `40901` 需刷新会话状态，`42901` 或 `50301` 可延迟重试。其他用户的会话返回 `40401`。 [启用和回退](../campushub/OBJECT_STORAGE.md#浏览器分片上传)
+
 ## 4. 资料模块
 
 ### 所有者编辑和删除

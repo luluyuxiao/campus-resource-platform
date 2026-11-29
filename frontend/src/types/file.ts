@@ -19,3 +19,28 @@ export interface FileUploadResult {
 }
 
 export type UploadProgressCallback = (percent: number) => void
+
+export interface UploadSessionConfig {
+  enabled: boolean
+  partSize: number
+  maxFileSize: number
+}
+
+export interface UploadSessionStart {
+  fileName: string
+  fileSize: number
+  fileMd5: string
+  partSha256: string[]
+}
+
+export const UploadState = { Open: 0, Completing: 1, Completed: 2, Cancelled: 3, Expired: 4 } as const
+
+export interface UploadSession {
+  sessionId: string
+  state: typeof UploadState[keyof typeof UploadState]
+  partSize: number
+  partCount: number
+  uploadedParts: number[]
+  fileId: number | null
+  expiresAt: string
+}

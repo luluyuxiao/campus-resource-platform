@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { getCategories } from '../api/categories'
-import { checkFileDuplicate, uploadFile } from '../api/files'
+import { cancelUploadSession, checkFileDuplicate, getUploadSessionConfig, uploadFile } from '../api/files'
 import { createResource, getMyResourceForEdit, updateMyResource } from '../api/resources'
 import type { CategoryItem } from '../types/category'
 import type { CreateResourceResult, MyResourceEdit } from '../types/resource'
 import { getResourceStatusLabel, getResourceTypeLabel } from '../types/enums'
 import { calculateFileMd5 } from '../utils/file-md5'
+import { uploadResumableFile } from '../utils/resumable-upload'
+import { session } from '../state/session'
 
 const props = defineProps<{ editResourceId?: number }>()
 
@@ -28,11 +30,20 @@ const originalFileId = ref<number | null>(null)
 const formError = ref('')
 const formLoading = ref(false)
 const isEditing = computed(() => props.editResourceId !== undefined)
-const fileInputDisabled = computed(() => processing.value || submitting.value || (isEditing.value && editRevision.value === null))
+const uploadSessionId = ref<string | null>(null)
+const paused = ref(false)
+const completing = ref(false)
+const cancelling = ref(false)
+let activeUpload: AbortController | undefined
+let activeCancellation: AbortController | undefined
+const fileInputDisabled = computed(() => processing.value || cancelling.value || submitting.value || (isEditing.value && editRevision.value === null))
+const singleRequestLimit = 50 * 1024 * 1024
+const chunkThreshold = 8 * 1024 * 1024
 
 /** 资料创建前的必填项由前端快速提示，后端仍负责最终参数和业务校验。 */
 const canSubmitResource = computed(() => fileId.value !== null
   && !processing.value
+  && !cancelling.value
   && !formLoading.value
   && !submitting.value
   && (!isEditing.value || editRevision.value !== null)
@@ -43,6 +54,11 @@ const canSubmitResource = computed(() => fileId.value !== null
 
 /** 选择文件后完成 MD5、秒传预检和必要的物理上传；本步不创建资料记录。 */
 async function processSelectedFile(file: File) {
+  activeUpload?.abort()
+  const controller = new AbortController()
+  activeUpload = controller
+  const { signal } = controller
+  if (selectedFile.value !== file) uploadSessionId.value = null
   selectedFile.value = file
   fileId.value = null
   md5Progress.value = 0
@@ -52,12 +68,36 @@ async function processSelectedFile(file: File) {
   submitError.value = ''
   createResult.value = null
   processing.value = true
+  completing.value = false
+  paused.value = false
 
   try {
+    if (file.size >= chunkThreshold) {
+      const config = await getUploadSessionConfig(signal)
+      signal.throwIfAborted()
+      if (config.enabled && globalThis.crypto?.subtle) {
+        const result = await uploadResumableFile(file, config, signal, {
+          preparing: (percent) => { if (!signal.aborted) md5Progress.value = percent },
+          progress: (percent) => { if (!signal.aborted) uploadProgress.value = percent },
+          session: (id) => { uploadSessionId.value = id },
+          completing: () => { completing.value = true },
+        })
+        signal.throwIfAborted()
+        fileId.value = result.fileId
+        uploadProgress.value = 100
+        resultMessage.value = result.secondUpload ? '已复用相同文件，可以填写资料信息。' : '分片上传完成，可以填写资料信息。'
+        return
+      }
+      if (file.size > singleRequestLimit) {
+        throw new Error(config.enabled ? '超过 50 MiB 的文件请通过 HTTPS 或 localhost 上传。' : '当前服务未开启分片上传，文件上限为 50 MiB。')
+      }
+    }
     const fileMd5 = await calculateFileMd5(file, (percent) => {
-      md5Progress.value = percent
+      if (!signal.aborted) md5Progress.value = percent
     })
-    const checkResult = await checkFileDuplicate({ fileMd5, fileSize: file.size })
+    signal.throwIfAborted()
+    const checkResult = await checkFileDuplicate({ fileMd5, fileSize: file.size }, signal)
+    signal.throwIfAborted()
 
     if (checkResult.secondUpload && checkResult.fileId != null) {
       // 未命中时 fileId 可能是 null 或缺省，只有命中且 ID 有效才跳过上传。
@@ -67,15 +107,49 @@ async function processSelectedFile(file: File) {
     }
 
     const uploadResult = await uploadFile(file, (percent) => {
-      uploadProgress.value = percent
-    })
+      if (!signal.aborted) uploadProgress.value = percent
+    }, signal)
+    signal.throwIfAborted()
     fileId.value = uploadResult.fileId
     uploadProgress.value = 100
     resultMessage.value = '文件上传成功，下一步可填写资料信息。'
   } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : '文件处理失败'
+    if (!signal.aborted) errorMessage.value = error instanceof Error ? error.message : '文件处理失败'
   } finally {
-    processing.value = false
+    if (activeUpload === controller) {
+      activeUpload = undefined
+      processing.value = false
+      completing.value = false
+    }
+  }
+}
+
+function pauseUpload() {
+  activeUpload?.abort()
+  paused.value = true
+}
+
+function resumeUpload() {
+  if (selectedFile.value && !processing.value && !cancelling.value) void processSelectedFile(selectedFile.value)
+}
+
+async function cancelUpload() {
+  activeUpload?.abort()
+  const snapshot = session.snapshot()
+  const controller = new AbortController()
+  activeCancellation = controller
+  const stillCurrent = () => session.matches(snapshot, false) && !controller.signal.aborted && activeCancellation === controller
+  cancelling.value = true
+  try {
+    if (uploadSessionId.value) await cancelUploadSession(uploadSessionId.value, controller.signal)
+    if (stillCurrent()) keepOriginalFile()
+  } catch (error) {
+    if (stillCurrent()) errorMessage.value = error instanceof Error ? error.message : '取消上传失败'
+  } finally {
+    if (activeCancellation === controller) {
+      activeCancellation = undefined
+      cancelling.value = false
+    }
   }
 }
 
@@ -90,11 +164,25 @@ function handleFileChange(event: Event) {
 }
 
 function keepOriginalFile() {
+  uploadSessionId.value = null
+  paused.value = false
   selectedFile.value = null
   fileId.value = originalFileId.value
   errorMessage.value = ''
   resultMessage.value = ''
 }
+
+onBeforeUnmount(() => {
+  activeUpload?.abort()
+  activeCancellation?.abort()
+})
+watch([session.generation, session.logoutPending], () => {
+  activeUpload?.abort()
+  activeCancellation?.abort()
+  selectedFile.value = null
+  uploadSessionId.value = null
+  fileId.value = null
+})
 
 async function loadCategories() {
   try {
@@ -105,6 +193,8 @@ async function loadCategories() {
 }
 
 watch(() => props.editResourceId, async (resourceId, _, onCleanup) => {
+  activeUpload?.abort()
+  activeCancellation?.abort()
   let active = true
   onCleanup(() => { active = false })
   editRevision.value = null
@@ -209,10 +299,17 @@ onMounted(() => {
 
       <div v-if="selectedFile" class="upload-view__progress">
         <p>已选择：{{ selectedFile.name }}</p>
-        <p>MD5 计算进度</p>
+        <p>文件校验进度</p>
         <el-progress :percentage="md5Progress" />
-        <p>上传进度</p>
+        <p v-if="completing" role="status">正在校验并合并文件…</p>
+        <p v-else-if="paused" role="status">已暂停，成功的分片会保留。</p>
+        <p v-else>上传进度</p>
         <el-progress :percentage="uploadProgress" />
+        <div v-if="fileId === null" class="upload-view__transfer-actions">
+          <el-button v-if="processing && uploadSessionId && !completing" round text @click="pauseUpload">暂停</el-button>
+          <el-button v-if="!processing && (paused || errorMessage)" round type="primary" @click="resumeUpload">重试上传</el-button>
+          <el-button round text :disabled="completing" :loading="cancelling" @click="cancelUpload">取消上传</el-button>
+        </div>
       </div>
 
       <el-alert v-if="errorMessage" class="upload-view__alert" type="error" :title="errorMessage" :closable="false" show-icon />
@@ -252,6 +349,8 @@ onMounted(() => {
 .upload-view__picker-label input { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
 .upload-view__picker.is-busy .upload-view__picker-label { background: #4e6077; cursor: default; }
 .upload-view__formats { flex: 1 1 15rem; margin: 0; color: #4d5c70; font-size: 0.83rem; line-height: 1.6; }
+.upload-view__transfer-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.upload-view__transfer-actions .el-button { margin: 0; }
 @media (prefers-reduced-motion: no-preference) {
   .upload-view__picker-label { transition: background-color 140ms, transform 140ms; }
   .upload-view__picker:not(.is-busy) .upload-view__picker-label:hover { background: #19528f; }

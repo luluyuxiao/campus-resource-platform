@@ -46,7 +46,7 @@ describe('UploadView', () => {
     await input.trigger('change')
     await flushPromises()
 
-    expect(checkFileDuplicate).toHaveBeenCalledWith({ fileMd5: 'file-md5', fileSize: 5 })
+    expect(checkFileDuplicate).toHaveBeenCalledWith({ fileMd5: 'file-md5', fileSize: 5 }, expect.any(AbortSignal))
     expect(uploadFile).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('文件 ID：30001')
     expect(wrapper.text()).toContain('命中秒传')

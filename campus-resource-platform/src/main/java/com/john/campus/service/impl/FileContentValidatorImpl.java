@@ -87,6 +87,11 @@ public class FileContentValidatorImpl implements FileContentValidator {
             Map.entry("md", rule("text/markdown", Set.of("text/markdown", "text/plain"), prefix -> true)));
 
     @Override
+    public boolean supportsExtension(String extension) {
+        return extension != null && TYPE_RULES.containsKey(extension.toLowerCase(Locale.ROOT));
+    }
+
+    @Override
     public ValidatedFileType validate(MultipartFile file, String fileExtension) {
         String extension = fileExtension == null ? "" : fileExtension.toLowerCase(Locale.ROOT);
         TypeRule rule = TYPE_RULES.get(extension);

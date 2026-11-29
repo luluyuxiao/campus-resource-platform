@@ -10,7 +10,10 @@ import io.minio.MinioClient;
 import io.minio.PutObjectArgs;
 import io.minio.RemoveObjectArgs;
 import io.minio.StatObjectArgs;
+import io.minio.errors.ErrorResponseException;
 import jakarta.annotation.PreDestroy;
+import java.io.ByteArrayInputStream;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.regex.Pattern;
@@ -27,6 +30,7 @@ public class MinioObjectStorage {
 
     private static final Logger log = LoggerFactory.getLogger(MinioObjectStorage.class);
     private static final Pattern OBJECT_KEY = Pattern.compile("[0-9a-f]{32}\\.[a-z0-9]{1,16}");
+    private static final Pattern SESSION_ID = Pattern.compile("[0-9a-f]{32}");
 
     private final MinioClient client;
     private final String bucket;
@@ -71,6 +75,41 @@ public class MinioObjectStorage {
         }
     }
 
+    void writePart(String sessionId, int part, byte[] content) {
+        String key = stagingKey(sessionId, part);
+        try (InputStream input = new ByteArrayInputStream(content)) {
+            client.putObject(PutObjectArgs.builder().bucket(bucket).object(key)
+                    .stream(input, (long) content.length, null).contentType("application/octet-stream").build());
+        } catch (Exception ex) {
+            throw storageFailure("put-part", key, ex);
+        }
+    }
+
+    InputStream readPart(String sessionId, int part) throws FileNotFoundException {
+        String key = stagingKey(sessionId, part);
+        try {
+            return client.getObject(GetObjectArgs.builder().bucket(bucket).object(key).build());
+        } catch (ErrorResponseException ex) {
+            if ("NoSuchKey".equals(ex.errorResponse().code()) || "NoSuchObject".equals(ex.errorResponse().code())) {
+                throw new FileNotFoundException("Upload part is missing");
+            }
+            throw storageFailure("get-part", key, ex);
+        } catch (Exception ex) {
+            throw storageFailure("get-part", key, ex);
+        }
+    }
+
+    void removePart(String sessionId, int part) {
+        remove(stagingKey(sessionId, part));
+    }
+
+    private String stagingKey(String sessionId, int part) {
+        if (!isEnabled() || !SESSION_ID.matcher(sessionId).matches() || part < 0 || part >= 52) {
+            throw new IllegalArgumentException("Invalid staging object");
+        }
+        return "upload-staging/" + sessionId + "/" + part;
+    }
+
     void requireAvailable(FileInfo fileInfo) {
         String key = fileInfo.getStoragePath();
         requireConfiguredKey(key);
@@ -112,6 +151,10 @@ public class MinioObjectStorage {
 
     void delete(String key) {
         requireConfiguredKey(key);
+        remove(key);
+    }
+
+    private void remove(String key) {
         try {
             client.removeObject(RemoveObjectArgs.builder().bucket(bucket).object(key).build());
         } catch (Exception ex) {

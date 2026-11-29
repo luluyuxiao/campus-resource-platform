@@ -1,5 +1,10 @@
 # 分支交接记录
 
+## 2026-11-29 MinIO 分片上传与恢复
+
+- `codex/resumable-uploads` 保留本地普通上传以及已有文件和授权。启用分片前先执行 `20261128_file_upload_session.sql`，再统一开启 MinIO 读写与分片开关。回退可关闭分片写入并保留表和已登记的 MinIO 文件。 [迁移与回退](campushub/OBJECT_STORAGE.md#浏览器分片上传)
+- 后端 337 项、前端 122 项通过，Compose 合并配置检查通过。双实例 56 MiB 并发与恢复实验、浏览器提交待审通过。 [验收](campushub/TEST_REPORT.md#浏览器分片上传)
+
 ## 2026-11-28 CampusHub 详情缓存版本补偿
 
 - `codex/campushub-cache-repair` 接续 `2d236b5`。旧缓存通过 MySQL 公开版本和同一把 Redisson 锁在读取时修复，原 Redis Key、TTL 和 HTTP 响应兼容。后端 284 项通过，真实 Redis 和 MySQL 完成并发对照。 [测试](campushub/TEST_REPORT.md#详情缓存版本补偿)

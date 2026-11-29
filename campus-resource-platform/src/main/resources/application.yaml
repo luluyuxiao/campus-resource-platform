@@ -1,5 +1,8 @@
 server:
   port: ${SERVER_PORT:8080}
+  tomcat:
+    # 拒绝分片时允许排空一次 5 MiB 请求并返回错误响应。
+    max-swallow-size: 6MB
   # 收到 SIGTERM 后停止接收新请求，并等待在途请求在关闭阶段内完成。
   shutdown: graceful
 
@@ -59,6 +62,9 @@ app:
     storage-path: ${APP_UPLOAD_STORAGE_PATH:./data/user-uploads}
     # 就绪检查和落盘前容量校验共用该安全水位，生产环境必须显式为正数。
     min-free-space-bytes: ${APP_UPLOAD_MIN_FREE_SPACE_BYTES:268435456}
+    chunks:
+      enabled: ${APP_UPLOAD_CHUNKS_ENABLED:false}
+      cleanup-delay-ms: ${APP_UPLOAD_CHUNKS_CLEANUP_DELAY_MS:60000}
   minio:
     enabled: ${APP_MINIO_ENABLED:false}
     write-enabled: ${APP_MINIO_WRITE_ENABLED:false}

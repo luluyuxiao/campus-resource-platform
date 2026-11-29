@@ -18,10 +18,12 @@ import java.io.InputStream;
 import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.Objects;
+import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -69,6 +71,7 @@ public class FileServiceImpl implements FileService {
      * 秒传前确认既有物理文件健康，避免为缺失文件继续创建用户授权。
      */
     private final FileAvailabilityService fileAvailabilityService;
+    private final TransactionTemplate transaction;
 
     public FileServiceImpl(
             FileInfoMapper fileInfoMapper,
@@ -76,13 +79,15 @@ public class FileServiceImpl implements FileService {
             FileMd5CacheService fileMd5CacheService,
             FileAuthorizationService fileAuthorizationService,
             FileContentValidator fileContentValidator,
-            FileAvailabilityService fileAvailabilityService) {
+            FileAvailabilityService fileAvailabilityService,
+            TransactionTemplate transaction) {
         this.fileInfoMapper = fileInfoMapper;
         this.fileStorageService = fileStorageService;
         this.fileMd5CacheService = fileMd5CacheService;
         this.fileAuthorizationService = fileAuthorizationService;
         this.fileContentValidator = fileContentValidator;
         this.fileAvailabilityService = fileAvailabilityService;
+        this.transaction = transaction;
     }
 
     /**
@@ -90,7 +95,7 @@ public class FileServiceImpl implements FileService {
      */
     @Override
     public FileUploadVO upload(MultipartFile file) {
-        String fileExt = validateAndResolveExt(file);
+        String fileExt = validateAndResolveExt(file, MAX_FILE_SIZE_BYTES);
         FileContentValidator.ValidatedFileType validatedType = fileContentValidator.validate(file, fileExt);
         String fileMd5 = fileStorageService.calculateMd5(file);
         long fileSize = file.getSize();
@@ -106,6 +111,57 @@ public class FileServiceImpl implements FileService {
         FileStorageService.StoredFile stored = fileStorageService.store(file, fileExt);
         FileInfo fileInfo = buildFileInfo(file, fileMd5, fileSize, fileExt, validatedType.mimeType(), stored, uploaderId);
         return persistOrFallback(file, fileInfo, stored, fileMd5, fileSize);
+    }
+
+    /** 会话已记录候选对象 Key。事务内发布授权和完成结果，失败的物理对象由会话任务对账。 */
+    FileUploadVO completeChunked(MultipartFile file, String expectedMd5, String candidateKey,
+                                 MinioObjectStorage storage, Consumer<FileUploadVO> publish) {
+        String fileExt = validateAndResolveExt(file, UploadSessionService.MAX_FILE_BYTES);
+        if (!candidateKey.endsWith("." + fileExt)) throw new IllegalArgumentException("Upload key extension mismatch");
+        String md5 = fileStorageService.calculateMd5(file);
+        if (!expectedMd5.equals(md5)) throw new BusinessException(ErrorCode.PARAM_ERROR, "合并文件的摘要校验失败");
+        FileContentValidator.ValidatedFileType validated = fileContentValidator.validate(file, fileExt);
+        long ownerId = UserContextHolder.getRequiredUserId();
+        long size = file.getSize();
+        FileInfo existing = fileInfoMapper.selectByMd5AndSize(md5, size);
+        if (existing != null) return reuseChunked(file, existing, ownerId, publish);
+
+        storage.store(file, candidateKey);
+        var stored = new FileStorageService.StoredFile(candidateKey, candidateKey, FileInfo.STORAGE_TYPE_MINIO);
+        FileInfo created = buildFileInfo(file, md5, size, fileExt, validated.mimeType(), stored, ownerId);
+        FileUploadVO result;
+        try {
+            result = transaction.execute(status -> {
+                fileAuthorizationService.createAuthorizedFile(created, ownerId);
+                FileUploadVO uploaded = toUploadVO(created, false);
+                publish.accept(uploaded);
+                return uploaded;
+            });
+        } catch (DuplicateKeyException ex) {
+            FileInfo winner = fileInfoMapper.selectByMd5AndSize(md5, size);
+            if (winner == null) throw ex;
+            return reuseChunked(file, winner, ownerId, publish);
+        }
+        fileMd5CacheService.putFound(md5, size, created.getId());
+        return result;
+    }
+
+    private FileUploadVO reuseChunked(MultipartFile upload, FileInfo existing, long ownerId, Consumer<FileUploadVO> publish) {
+        verifyReusable(upload, existing);
+        var result = toUploadVO(existing, true);
+        transaction.executeWithoutResult(status -> {
+            fileAuthorizationService.authorizeExistingFile(existing.getId(), ownerId);
+            publish.accept(result);
+        });
+        fileMd5CacheService.putFound(existing.getFileMd5(), existing.getFileSize(), existing.getId());
+        return result;
+    }
+
+    FileUploadVO getCompletedChunked(long fileId, long ownerId, boolean secondUpload) {
+        FileInfo fileInfo = fileInfoMapper.selectAuthorizedNormalById(fileId, ownerId);
+        if (fileInfo == null) throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "上传结果不可用");
+        fileAvailabilityService.requireAvailable(fileInfo);
+        return toUploadVO(fileInfo, secondUpload);
     }
 
     /**
@@ -178,16 +234,20 @@ public class FileServiceImpl implements FileService {
      * 已验证内容一致时授予引用权，并在授权提交后回填缓存。
      */
     private FileUploadVO secondUpload(MultipartFile uploaded, FileInfo fileInfo) {
-        if (!fileInfo.isNormal()) {
-            throw new BusinessException(ErrorCode.FILE_TEMPORARILY_UNAVAILABLE, "文件暂不可用");
-        }
-        fileAvailabilityService.requireAvailable(fileInfo);
-        requireSameContent(uploaded, fileInfo);
+        verifyReusable(uploaded, fileInfo);
         fileAuthorizationService.authorizeExistingFile(
                 fileInfo.getId(), UserContextHolder.getRequiredUserId());
         // 授权事务成功后才写缓存；Redis 失败不影响已经提交的数据库正确性。
         fileMd5CacheService.putFound(fileInfo.getFileMd5(), fileInfo.getFileSize(), fileInfo.getId());
         return toUploadVO(fileInfo, true);
+    }
+
+    private void verifyReusable(MultipartFile uploaded, FileInfo fileInfo) {
+        if (!fileInfo.isNormal()) {
+            throw new BusinessException(ErrorCode.FILE_TEMPORARILY_UNAVAILABLE, "文件暂不可用");
+        }
+        fileAvailabilityService.requireAvailable(fileInfo);
+        requireSameContent(uploaded, fileInfo);
     }
 
     private void requireSameContent(MultipartFile uploaded, FileInfo candidate) {
@@ -229,11 +289,11 @@ public class FileServiceImpl implements FileService {
     /**
      * 上传前校验（非空、大小、扩展名白名单），并返回安全扩展名。
      */
-    private String validateAndResolveExt(MultipartFile file) {
+    private String validateAndResolveExt(MultipartFile file, long limit) {
         if (file == null || file.isEmpty()) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "上传文件不能为空");
         }
-        if (file.getSize() > MAX_FILE_SIZE_BYTES) {
+        if (file.getSize() > limit) {
             throw new BusinessException(ErrorCode.FILE_TOO_LARGE);
         }
         String fileExt = fileStorageService.resolveExtension(file.getOriginalFilename());
