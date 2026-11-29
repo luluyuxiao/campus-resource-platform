@@ -37,7 +37,7 @@ import org.springframework.test.context.jdbc.Sql;
  * 资料模块数据库集成测试：使用 H2 MySQL 模式执行真实 MyBatis XML，验证写入和读取链路。
  */
 @MybatisTest
-@Import({MyBatisConfig.class, ResourceServiceImpl.class})
+@Import({MyBatisConfig.class, ResourceServiceImpl.class, SpaceAccess.class})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @TestPropertySource(properties = {
         "spring.datasource.driver-class-name=org.h2.Driver",

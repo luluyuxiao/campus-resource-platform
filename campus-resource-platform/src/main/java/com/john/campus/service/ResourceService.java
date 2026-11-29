@@ -30,6 +30,10 @@ public interface ResourceService {
      */
     ResourceDetailVO getPublicDetail(Long resourceId);
 
+    ResourceDetailVO getSpaceDetail(Long resourceId);
+
+    PageResult<MyResourceVO> listSpaceResources(Long teamId, String keyword, PageQuery pageQuery);
+
     /**
      * 查询当前登录用户上传的资料列表，支持按审核状态筛选。
      */

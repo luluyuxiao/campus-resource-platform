@@ -1,5 +1,9 @@
 # 数据库变更记录
 
+## 个人与团队空间
+
+新增 `team_space`、`team_space_member` 和 `resource.visibility/team_id/download_name/scope_key`，保留存量资料行。条件唯一索引绑定资料空间，建议索引以范围和审核状态为前缀。团队成员撤销需要单表删除权限。 [空间迁移和回退](../campushub/RESOURCE_SPACES.md#迁移与回退)
+
 ## 2026-11-28 资料生命周期版本
 
 `resource.revision` 是 `BIGINT NOT NULL DEFAULT 0`。资料编辑、删除、管理员审核和下架在同一 UPDATE 中检查并递增它。下载、收藏、热度同步继续使用原字段。已存在的资料从版本 0 开始，标题、状态、物理文件和历史关联均沿用原值。

@@ -166,6 +166,28 @@ CREATE TABLE IF NOT EXISTS file_upload_attempt (
   CONSTRAINT fk_upload_attempt_session FOREIGN KEY (session_id) REFERENCES file_upload_session(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+CREATE TABLE IF NOT EXISTS team_space (
+  id BIGINT NOT NULL AUTO_INCREMENT,
+  name VARCHAR(100) NOT NULL,
+  created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS team_space_member (
+  team_id BIGINT NOT NULL,
+  user_id BIGINT NOT NULL,
+  role VARCHAR(6) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  accepted BOOLEAN NOT NULL DEFAULT FALSE,
+  owner_team_id BIGINT GENERATED ALWAYS AS (CASE WHEN role = 'OWNER' THEN team_id ELSE NULL END) STORED,
+  created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (team_id, user_id),
+  UNIQUE KEY uk_team_space_owner (owner_team_id),
+  KEY idx_space_membership_user (user_id, accepted, team_id),
+  CONSTRAINT fk_space_membership_team FOREIGN KEY (team_id) REFERENCES team_space(id),
+  CONSTRAINT chk_space_member_role CHECK (role IN ('OWNER', 'ADMIN', 'MEMBER')),
+  CONSTRAINT chk_space_invitation_role CHECK (accepted = TRUE OR role = 'MEMBER')
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
 CREATE TABLE IF NOT EXISTS `resource` (
   `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '资料ID',
   `title` VARCHAR(150) NOT NULL COMMENT '资料标题',
@@ -177,6 +199,10 @@ CREATE TABLE IF NOT EXISTS `resource` (
   `file_id` BIGINT NOT NULL COMMENT '文件ID，逻辑关联file_info.id',
   `uploader_id` BIGINT NOT NULL COMMENT '上传用户ID，逻辑关联user.id',
   `status` TINYINT NOT NULL DEFAULT 0 COMMENT '审核状态: 0待审核 1已通过 2已拒绝 3已下架 4已删除',
+  `visibility` VARCHAR(7) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'PUBLIC',
+  `team_id` BIGINT NULL,
+  `download_name` VARCHAR(255) NULL,
+  `scope_key` BIGINT GENERATED ALWAYS AS (COALESCE(team_id, 0)) STORED,
   `revision` BIGINT NOT NULL DEFAULT 0 COMMENT '资料内容或生命周期状态版本',
   `active_duplicate_guard` TINYINT GENERATED ALWAYS AS (CASE WHEN `status` IN (0, 1) THEN 1 ELSE NULL END) STORED COMMENT '有效资料防重标记: 待审核/已通过为1，其余状态为NULL',
   `reject_reason` VARCHAR(500) DEFAULT NULL COMMENT '最近一次拒绝原因',
@@ -190,15 +216,22 @@ CREATE TABLE IF NOT EXISTS `resource` (
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_resource_active_duplicate` (`uploader_id`, `file_id`, `active_duplicate_guard`),
+  UNIQUE KEY `uk_resource_active_duplicate` (`uploader_id`, `file_id`, `active_duplicate_guard`, `visibility`, `scope_key`),
   KEY `idx_resource_status_created` (`status`, `created_at`),
   KEY `idx_resource_category_status` (`category_id`, `status`, `created_at`),
   KEY `idx_resource_uploader_status` (`uploader_id`, `status`, `created_at`),
   KEY `idx_resource_course_status` (`course_name`, `status`),
-  KEY `idx_resource_status_title` (`status`, `title`),
-  KEY `idx_resource_status_course` (`status`, `course_name`),
+  KEY `idx_resource_team_status` (`team_id`, `visibility`, `status`, `id`),
+  KEY `idx_resource_private_status` (`uploader_id`, `visibility`, `status`, `id`),
+  KEY `idx_resource_status_title` (`visibility`, `status`, `title`),
+  KEY `idx_resource_status_course` (`visibility`, `status`, `course_name`),
   KEY `idx_resource_file` (`file_id`),
   KEY `idx_resource_hot` (`status`, `hot_score`, `download_count`),
+  CONSTRAINT fk_resource_team_space FOREIGN KEY (team_id) REFERENCES team_space(id),
+  CONSTRAINT chk_resource_scope CHECK (
+      (visibility IN ('PUBLIC', 'PRIVATE') AND team_id IS NULL)
+      OR (visibility = 'TEAM' AND team_id IS NOT NULL)
+  ),
   CONSTRAINT `chk_resource_type` CHECK (`resource_type` IN (1, 2, 3, 4, 5, 99)),
   CONSTRAINT `chk_resource_status` CHECK (`status` IN (0, 1, 2, 3, 4)),
   CONSTRAINT `chk_resource_view_count` CHECK (`view_count` >= 0),

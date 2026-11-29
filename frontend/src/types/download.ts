@@ -1,3 +1,5 @@
+import type { ResourceVisibility } from './resource'
+
 /** 创建下载记录后返回的两步下载凭据。 */
 export interface DownloadRecordResult {
   downloadRecordId: number
@@ -21,6 +23,7 @@ export interface DownloadFileResult {
 export interface DownloadRecordItem {
   downloadRecordId: number
   resourceId: number
+  visibility?: ResourceVisibility | null
   title: string
   fileId: number
   downloadStatus: number

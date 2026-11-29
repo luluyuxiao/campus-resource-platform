@@ -42,11 +42,12 @@ public class ResourcePreviewService {
     private final StructuredFilePreviewService structuredPreview;
     private final AuditService auditService;
     private final ObjectMapper objectMapper;
+    private final SpaceAccess spaceAccess;
 
     public ResourcePreviewService(ResourceMapper resourceMapper, FileInfoMapper fileInfoMapper,
                                   FileAvailabilityService fileAvailabilityService, FileStorageService fileStorageService,
                                   DownloadRateLimiter downloadRateLimiter, StructuredFilePreviewService structuredPreview,
-                                  AuditService auditService, ObjectMapper objectMapper) {
+                                  AuditService auditService, ObjectMapper objectMapper, SpaceAccess spaceAccess) {
         this.resourceMapper = resourceMapper;
         this.fileInfoMapper = fileInfoMapper;
         this.fileAvailabilityService = fileAvailabilityService;
@@ -55,18 +56,21 @@ public class ResourcePreviewService {
         this.structuredPreview = structuredPreview;
         this.auditService = auditService;
         this.objectMapper = objectMapper;
+        this.spaceAccess = spaceAccess;
     }
 
     public PreviewFile loadPublic(Long resourceId, Long revision, String ip) {
-        Resource resource = requireResource(resourceId, revision, UserContextHolder.getRequiredUserId(), ip);
-        if (!resource.isVisibleToPublic()) {
+        long userId = UserContextHolder.getRequiredUserId();
+        Resource resource = requireResource(resourceId, revision, userId, ip);
+        spaceAccess.requireResourceScope(resource, userId);
+        if (!resource.isApproved()) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "资料不存在");
         }
         return preview(requireFile(resource, revision));
     }
 
     public PreviewFile loadOwned(Long resourceId, Long revision, String ip) {
-        return preview(requireOwnedFile(resourceId, revision, ip));
+        return preview(requireFile(requireOwnedResource(resourceId, revision, ip), revision));
     }
 
     public PreviewFile loadReview(Long resourceId, Long revision) {
@@ -76,22 +80,24 @@ public class ResourcePreviewService {
     }
 
     public DownloadService.DownloadFileInfo loadOwnedOriginal(Long resourceId, Long revision, String ip) {
-        FileInfo info = requireOwnedFile(resourceId, revision, ip);
+        Resource resource = requireOwnedResource(resourceId, revision, ip);
+        FileInfo info = requireFile(resource, revision);
         FileStorageService.FileResource file = open(info);
-        return new DownloadService.DownloadFileInfo(file.inputStream(), info.getOriginalName(),
+        return new DownloadService.DownloadFileInfo(file.inputStream(), ResourceFileNames.downloadName(resource, info),
                 MediaType.APPLICATION_OCTET_STREAM_VALUE, file.contentLength());
     }
 
-    private FileInfo requireOwnedFile(Long resourceId, Long revision, String ip) {
+    private Resource requireOwnedResource(Long resourceId, Long revision, String ip) {
         Long userId = UserContextHolder.getRequiredUserId();
         Resource resource = requireResource(resourceId, revision, userId, ip);
         if (!Objects.equals(resource.getUploaderId(), userId)) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "资料不存在");
         }
-        if (Integer.valueOf(Resource.STATUS_DELETED).equals(resource.getStatus())) {
+        spaceAccess.requireResourceScope(resource, userId);
+        if (resource.isDeleted()) {
             throw new BusinessException(ErrorCode.RESOURCE_STATUS_INVALID, "资料已删除，无法预览");
         }
-        return requireFile(resource, revision);
+        return resource;
     }
 
     private Resource requireResource(Long resourceId, Long revision, long userId, String ip) {

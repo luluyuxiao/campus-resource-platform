@@ -1,5 +1,6 @@
 package com.john.campus.vo;
 
+import com.john.campus.enums.ResourceVisibility;
 import java.time.LocalDateTime;
 
 /**
@@ -20,5 +21,5 @@ public record MyFavoriteVO(
         Long downloadCount,
         Long favoriteCount,
         LocalDateTime createdAt,
-        LocalDateTime favoriteAt) {
+        LocalDateTime favoriteAt, ResourceVisibility visibility) {
 }

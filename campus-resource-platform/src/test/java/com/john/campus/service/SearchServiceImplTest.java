@@ -7,6 +7,7 @@ import static org.mockito.Mockito.*;
 import com.john.campus.dto.SearchResourceQueryDTO;
 import com.john.campus.dto.HotSearchKeywordRankingQueryDTO;
 import com.john.campus.entity.Resource;
+import com.john.campus.enums.ResourceVisibility;
 import com.john.campus.exception.BusinessException;
 import com.john.campus.mapper.ResourceMapper;
 import com.john.campus.search.ElasticsearchIndex;
@@ -60,7 +61,7 @@ class SearchServiceImplTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void fullTextShouldFilterCurrentStatusAndRevisionBeforeCountingAndPaginating() {
+    void fullTextShouldFilterCurrentVisibilityStatusAndRevisionBeforeCountingAndPaginating() {
         ResourceMapper mapper = mock(ResourceMapper.class);
         ObjectProvider<StringRedisTemplate> provider = mock(ObjectProvider.class);
         ElasticsearchIndex index = mock(ElasticsearchIndex.class);
@@ -74,8 +75,17 @@ class SearchServiceImplTest {
                 new Hit(51, 1, bodyHighlight("已不存在资料的正文")),
                 new Hit(21, 4, secondHighlight),
                 new Hit(61, 5, bodyHighlight("下架正文")),
-                new Hit(71, 2, bodyHighlight("已删除正文"))));
-        when(mapper.selectByIds(List.of(31L, 11L, 41L, 51L, 21L, 61L, 71L))).thenReturn(List.of(
+                new Hit(71, 2, bodyHighlight("已删除正文")),
+                new Hit(81, 1, bodyHighlight("个人私有正文")),
+                new Hit(91, 1, bodyHighlight("团队私有正文"))));
+        Resource privateResource = searchableResource(81, 1, Resource.STATUS_APPROVED);
+        privateResource.setVisibility(ResourceVisibility.PRIVATE);
+        Resource teamResource = searchableResource(91, 1, Resource.STATUS_APPROVED);
+        teamResource.setVisibility(ResourceVisibility.TEAM);
+        teamResource.setTeamId(17L);
+        when(mapper.selectByIds(List.of(31L, 11L, 41L, 51L, 21L, 61L, 71L, 81L, 91L))).thenReturn(List.of(
+                privateResource,
+                teamResource,
                 searchableResource(71, 2, Resource.STATUS_DELETED),
                 searchableResource(21, 4, Resource.STATUS_APPROVED),
                 searchableResource(61, 5, Resource.STATUS_OFFLINE),

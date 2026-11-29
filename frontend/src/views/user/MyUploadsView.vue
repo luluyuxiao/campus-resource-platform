@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { deleteMyResource } from '../../api/resources'
@@ -113,15 +113,19 @@ function openPreview({ resourceId, revision, title }: MyResourceItem) {
 async function confirmDelete(item: MyResourceItem) {
   if (deletingResourceId.value !== null) return
   deletingResourceId.value = item.resourceId
+  const expected = session.snapshot()
+  const stillCurrent = () => session.matches(expected, false) && !session.logoutPending.value
   try {
     try {
-      await ElMessageBox.confirm(`删除“${item.title}”后将无法继续编辑或公开访问。`, '删除资料', {
+      await ElMessageBox.confirm('删除此资料后将无法继续编辑或访问。', '删除资料', {
         type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消',
       })
     } catch {
       return
     }
+    if (!stillCurrent()) return
     await deleteMyResource(item.resourceId, item.revision)
+    if (!stillCurrent()) return
     ElMessage.success('资料已删除')
     const refreshed = await loadMyUploads()
     if (refreshed && result.value.records.length === 0 && result.value.pageNo > 1) {
@@ -129,14 +133,35 @@ async function confirmDelete(item: MyResourceItem) {
       await loadMyUploads()
     }
   } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : '删除资料失败'
+    if (stillCurrent()) errorMessage.value = error instanceof Error ? error.message : '删除资料失败'
   } finally {
-    deletingResourceId.value = null
+    if (stillCurrent()) deletingResourceId.value = null
   }
 }
 
+function refreshProtectedUploads() {
+  if (result.value.records.some(item => item.visibility && item.visibility !== 'PUBLIC')) {
+    preview.value = null
+    result.value = { ...result.value, records: [] }
+    void loadMyUploads()
+  }
+}
+
+watch([session.generation, session.logoutPending], () => {
+  latestListRequest++
+  deletingResourceId.value = null
+  preview.value = null
+  result.value = { records: [], pageNo: 1, pageSize: 10, total: 0, pages: 0 }
+  loading.value = false
+  if (session.isLoggedIn.value && !session.logoutPending.value) void loadMyUploads()
+})
 onMounted(() => {
   void loadMyUploads()
+  window.addEventListener('focus', refreshProtectedUploads)
+})
+onBeforeUnmount(() => {
+  latestListRequest++
+  window.removeEventListener('focus', refreshProtectedUploads)
 })
 </script>
 
@@ -163,8 +188,11 @@ onMounted(() => {
       <el-table v-loading="loading" :data="result.records" empty-text="暂无上传资料">
         <el-table-column prop="title" label="资料标题" min-width="200" />
         <el-table-column prop="courseName" label="课程" min-width="130" />
+        <el-table-column label="范围" width="110">
+          <template #default="scope">{{ scope.row.visibility === 'TEAM' ? '团队' : scope.row.visibility === 'PRIVATE' ? '个人私有' : '公开' }}</template>
+        </el-table-column>
         <el-table-column label="状态" width="110">
-          <template #default="scope"><el-tag :type="getStatusTagType(scope.row.status)">{{ getResourceStatusLabel(scope.row.status) }}</el-tag></template>
+          <template #default="scope"><el-tag :type="getStatusTagType(scope.row.status)">{{ scope.row.status === 1 && scope.row.visibility && scope.row.visibility !== 'PUBLIC' ? '空间可用' : getResourceStatusLabel(scope.row.status) }}</el-tag></template>
         </el-table-column>
         <el-table-column label="拒绝/下架原因" min-width="190">
           <template #default="scope">{{ getStatusReason(scope.row) }}</template>

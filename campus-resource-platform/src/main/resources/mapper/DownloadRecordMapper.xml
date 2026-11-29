@@ -81,6 +81,15 @@
         <include refid="BaseColumnList"/>
         FROM `download_record`
         WHERE user_id = #{userId}
+        AND NOT EXISTS (
+            SELECT 1 FROM `resource` AS r
+            WHERE r.id = `download_record`.resource_id AND r.visibility != 'PUBLIC'
+            AND (r.status != 1 OR NOT (
+                <include refid="com.john.campus.mapper.ResourceMapper.ReadableProtectedScope">
+                    <property name="r" value="r"/>
+                </include>
+            ))
+        )
         ORDER BY created_at DESC, id DESC
         LIMIT #{offset}, #{pageSize}
     </select>
@@ -90,6 +99,15 @@
         SELECT COUNT(1)
         FROM `download_record`
         WHERE user_id = #{userId}
+        AND NOT EXISTS (
+            SELECT 1 FROM `resource` AS r
+            WHERE r.id = `download_record`.resource_id AND r.visibility != 'PUBLIC'
+            AND (r.status != 1 OR NOT (
+                <include refid="com.john.campus.mapper.ResourceMapper.ReadableProtectedScope">
+                    <property name="r" value="r"/>
+                </include>
+            ))
+        )
     </select>
 
 </mapper>

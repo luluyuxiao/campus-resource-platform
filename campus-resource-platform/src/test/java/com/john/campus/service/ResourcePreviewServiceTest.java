@@ -41,6 +41,7 @@ class ResourcePreviewServiceTest {
     @Mock private FileStorageService storage;
     @Mock private DownloadRateLimiter limiter;
     @Mock private AuditService audit;
+    @Mock private SpaceAccess spaceAccess;
     @Spy private StructuredFilePreviewService structuredPreview = new StructuredFilePreviewService();
     @Spy private ObjectMapper objectMapper = new ObjectMapper();
     @InjectMocks private ResourcePreviewService previews;
@@ -174,6 +175,7 @@ class ResourcePreviewServiceTest {
         login(7L);
         assertError(ErrorCode.RESOURCE_STATUS_INVALID, () -> previews.loadOwnedOriginal(1L, 0L, IP));
         FileInfo file = arrangeFile("doc");
+        file.setUploaderId(7L);
         file.setOriginalName("笔记.doc");
         byte[] body = {1, 2, 3};
         arrangeBytes(file, body);
@@ -224,6 +226,7 @@ class ResourcePreviewServiceTest {
 
     private Resource arrangeResource(int status) {
         Resource resource = new Resource();
+        resource.setId(1L);
         resource.setRevision(2);
         resource.setStatus(status);
         resource.setUploaderId(7L);

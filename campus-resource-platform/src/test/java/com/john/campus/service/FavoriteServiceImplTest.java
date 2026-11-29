@@ -41,13 +41,15 @@ class FavoriteServiceImplTest {
     private TransactionTemplate transactionTemplate;
     @Mock
     private RankingService rankingService;
+    @Mock
+    private SpaceAccess spaceAccess;
 
     private FavoriteService favoriteService;
 
     @BeforeEach
     void setUp() {
         favoriteService = new FavoriteServiceImpl(
-                favoriteMapper, resourceMapper, transactionTemplate, rankingService);
+                favoriteMapper, resourceMapper, transactionTemplate, rankingService, spaceAccess);
         UserContextHolder.set(new LoginUser(10001L, 1, "favorite-heat-test-jti"));
         lenient().when(resourceMapper.selectById(100L)).thenReturn(approvedResource());
         lenient().when(transactionTemplate.execute(any())).thenAnswer(invocation -> {

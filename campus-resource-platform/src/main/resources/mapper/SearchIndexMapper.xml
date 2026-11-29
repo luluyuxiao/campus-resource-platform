@@ -18,13 +18,18 @@
 
     <select id="scanResources" resultType="com.john.campus.mapper.SearchIndexMapper$Version">
         SELECT id AS resource_id, revision
-        FROM resource WHERE id &gt; #{after} ORDER BY id LIMIT #{limit}
+        FROM resource WHERE visibility = 'PUBLIC' AND id &gt; #{after} ORDER BY id LIMIT #{limit}
     </select>
+
+    <sql id="ExcludeProtectedIndexJobs">
+        NOT EXISTS (SELECT 1 FROM resource AS scoped
+                    WHERE scoped.id = resource_search_job.resource_id AND scoped.visibility != 'PUBLIC')
+    </sql>
 
     <select id="due" resultType="com.john.campus.mapper.SearchIndexMapper$Job">
         SELECT resource_id, revision, indexed_revision, attempts, attempt_token
         FROM resource_search_job
-        WHERE next_attempt_at &lt;= CURRENT_TIMESTAMP(3)
+        WHERE next_attempt_at &lt;= CURRENT_TIMESTAMP(3) AND <include refid="ExcludeProtectedIndexJobs"/>
         ORDER BY next_attempt_at, resource_id LIMIT 12
     </select>
 
@@ -78,7 +83,7 @@
         SELECT COUNT(*) AS pending,
                COALESCE(SUM(next_attempt_at &lt;= CURRENT_TIMESTAMP(3)), 0) AS ready,
                COALESCE(SUM(failure_code IS NOT NULL), 0) AS with_failures
-        FROM resource_search_job WHERE next_attempt_at IS NOT NULL
+        FROM resource_search_job WHERE next_attempt_at IS NOT NULL AND <include refid="ExcludeProtectedIndexJobs"/>
     </select>
 
     <select id="operationJobs" timeout="2" resultType="com.john.campus.mapper.SearchIndexMapper$OperationJob">
@@ -99,6 +104,7 @@
                 <when test="resourceId != null">WHERE resource_id = #{resourceId}</when>
                 <otherwise>WHERE next_attempt_at IS NOT NULL</otherwise>
             </choose>
+            AND <include refid="ExcludeProtectedIndexJobs"/>
             ORDER BY next_attempt_at, resource_id
             LIMIT #{limit}
         ) AS job

@@ -182,7 +182,7 @@ public class SearchServiceImpl implements SearchService {
         List<SearchResourceVO> authorized = new ArrayList<>();
         for (Hit hit : hits) {
             Resource resource = current.remove(hit.id());
-            if (resource != null && resource.isApproved() && Objects.equals(resource.getRevision(), hit.revision())
+            if (resource != null && resource.isVisibleToPublic() && Objects.equals(resource.getRevision(), hit.revision())
                     && (query.categoryId() == null || query.categoryId().equals(resource.getCategoryId()))
                     && (query.resourceType() == null || query.resourceType().equals(resource.getResourceType()))
                     && contains(resource.getCourseName(), query.courseName())

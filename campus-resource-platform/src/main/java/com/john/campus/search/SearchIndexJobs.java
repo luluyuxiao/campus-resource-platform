@@ -103,7 +103,7 @@ public class SearchIndexJobs {
                 || !token.equals(job.attemptToken())) return;
         Resource resource = resources.selectById(id);
         if (!matches(resource, revision)) return;
-        boolean published = resource.isApproved();
+        boolean published = resource.isVisibleToPublic();
         String failureCode = "FILE_UNAVAILABLE";
         try {
             String body = "";
@@ -114,7 +114,7 @@ public class SearchIndexJobs {
                 body = extractor.extract(file);
                 // 解析期间可编辑、下架或删除。查询仍以 MySQL 状态和版本为准。
                 Resource current = resources.selectById(id);
-                if (!matches(current, revision) || !current.isApproved()) return;
+                if (!matches(current, revision) || !current.isVisibleToPublic()) return;
             }
             failureCode = "ELASTICSEARCH_WRITE_FAILED";
             index.write(resource, published, body);
@@ -143,6 +143,6 @@ public class SearchIndexJobs {
     }
 
     private static boolean matches(Resource resource, long revision) {
-        return resource != null && Objects.equals(resource.getRevision(), revision);
+        return resource != null && resource.isPublicScope() && Objects.equals(resource.getRevision(), revision);
     }
 }

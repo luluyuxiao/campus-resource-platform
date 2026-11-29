@@ -1,5 +1,10 @@
 # 分支交接记录
 
+## 2026-11-29 个人与团队空间
+
+- `codex/resource-spaces` 从已验收的索引运维 `8054e43` 接续。上线需先升级结构与全部旧 API、索引进程，再开放空间写入。 [迁移及回退](campushub/RESOURCE_SPACES.md#迁移与回退)
+- 后端 383 项、前端 140 项通过。隔离服务覆盖旧票据、存量迁移、受限账号和陈旧 Elasticsearch 候选。 [验收](campushub/TEST_REPORT.md#个人与团队空间验收)
+
 ## 2026-11-29 全文索引运维
 
 - 启用旧库后台前执行 `20261129_search_index_operations.sql`，统一升级索引工作器。老消息在 MySQL 调度到期后按新令牌协议重投，旧程序回退保留新增列。 [迁移与分段恢复](campushub/SEARCH_INDEX_OPERATIONS.md#迁移与回退)

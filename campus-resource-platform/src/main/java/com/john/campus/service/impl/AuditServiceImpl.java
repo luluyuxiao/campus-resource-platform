@@ -19,6 +19,7 @@ import com.john.campus.service.AuditService;
 import com.john.campus.service.FileAvailabilityService;
 import com.john.campus.service.FileStorageService;
 import com.john.campus.service.RankingService;
+import com.john.campus.service.ResourceFileNames;
 import com.john.campus.service.ResourceDetailCacheService;
 import com.john.campus.vo.AuditRecordVO;
 import com.john.campus.vo.AuditResultVO;
@@ -328,7 +329,7 @@ public class AuditServiceImpl implements AuditService {
         FileStorageService.FileResource fileResource = fileStorageService.loadAsResource(fileInfo);
         return new ReviewFileInfo(
                 fileResource.inputStream(),
-                fileInfo.getOriginalName(),
+                ResourceFileNames.downloadName(resource, fileInfo),
                 fileInfo.getFileExt(),
                 fileResource.contentLength());
     }
@@ -383,7 +384,7 @@ public class AuditServiceImpl implements AuditService {
      */
     private Resource requireResource(Long resourceId) {
         Resource resource = resourceMapper.selectById(resourceId);
-        if (resource == null) {
+        if (resource == null || !resource.isPublicScope()) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "资料不存在");
         }
         return resource;

@@ -17,6 +17,9 @@
         <result column="file_id" property="fileId"/>
         <result column="uploader_id" property="uploaderId"/>
         <result column="status" property="status"/>
+        <result column="visibility" property="visibility"/>
+        <result column="team_id" property="teamId"/>
+        <result column="download_name" property="downloadName"/>
         <result column="revision" property="revision"/>
         <result column="reject_reason" property="rejectReason"/>
         <result column="offline_reason" property="offlineReason"/>
@@ -42,6 +45,9 @@
         file_id,
         uploader_id,
         status,
+        visibility,
+        team_id,
+        download_name,
         revision,
         reject_reason,
         offline_reason,
@@ -55,7 +61,31 @@
         updated_at
     </sql>
 
-    <sql id="PublicSearchVisibility">status = 1</sql>
+    <sql id="PublicSearchVisibility">visibility = 'PUBLIC' AND status = 1</sql>
+
+    <sql id="ReadableProtectedScope">
+        EXISTS (SELECT 1 FROM `user` AS viewer WHERE viewer.id = #{userId} AND viewer.status = 1)
+        AND (
+            (${r}.visibility = 'PRIVATE' AND ${r}.uploader_id = #{userId})
+            OR (${r}.visibility = 'TEAM' AND EXISTS (
+                SELECT 1 FROM team_space_member member
+                WHERE member.team_id = ${r}.team_id AND member.user_id = #{userId} AND member.accepted = TRUE
+            ))
+        )
+    </sql>
+
+    <sql id="SpaceSearchWhere">
+        WHERE status = 1
+        <choose>
+            <when test="teamId != null">AND visibility = 'TEAM' AND team_id = #{teamId}</when>
+            <otherwise>AND visibility = 'PRIVATE' AND uploader_id = #{userId}</otherwise>
+        </choose>
+        AND <include refid="ReadableProtectedScope"><property name="r" value="r"/></include>
+        <if test="pattern != null">
+          AND (title LIKE #{pattern} ESCAPE '!' OR description LIKE #{pattern} ESCAPE '!'
+              OR course_name LIKE #{pattern} ESCAPE '!' OR tags LIKE #{pattern} ESCAPE '!')
+        </if>
+    </sql>
 
     <!-- 公开搜索统一过滤条件。 -->
     <sql id="ApprovedSearchWhere">
@@ -111,6 +141,9 @@
             course_name,
             file_id,
             uploader_id,
+            visibility,
+            team_id,
+            <if test="downloadName != null">download_name,</if>
             <if test="description != null and description != ''">
                 description,
             </if>
@@ -154,6 +187,9 @@
             #{courseName},
             #{fileId},
             #{uploaderId},
+            #{visibility},
+            #{teamId},
+            <if test="downloadName != null">#{downloadName},</if>
             <if test="description != null and description != ''">
                 #{description},
             </if>
@@ -213,13 +249,22 @@
         </foreach>
     </select>
 
+    <select id="selectReadableByIds" resultMap="ResourceResultMap">
+        SELECT <include refid="BaseColumnList"/> FROM `resource` AS r
+        WHERE status = 1 AND (visibility = 'PUBLIC' OR (
+            <include refid="ReadableProtectedScope"><property name="r" value="r"/></include>
+        ))
+        AND id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </select>
+
     <!-- Redis 榜单只保存候选 ID，补齐展示字段时必须再次固定过滤已审核通过资料。 -->
     <!-- IN 集合为空时由 Service 层短路，避免生成无效 SQL；返回顺序由 Service 按 Redis 分数恢复。 -->
     <select id="selectApprovedRankingCandidatesByIds" resultMap="ResourceResultMap">
         SELECT
         <include refid="BaseColumnList"/>
         FROM `resource`
-        WHERE status = 1
+        WHERE <include refid="PublicSearchVisibility"/>
         <if test="categoryId != null">
           AND category_id = #{categoryId}
         </if>
@@ -234,7 +279,7 @@
         SELECT
         <include refid="BaseColumnList"/>
         FROM `resource`
-        WHERE status = 1
+        WHERE <include refid="PublicSearchVisibility"/>
         <if test="categoryId != null">
           AND category_id = #{categoryId}
         </if>
@@ -247,7 +292,7 @@
         SELECT
         <include refid="BaseColumnList"/>
         FROM `resource`
-        WHERE status = 1
+        WHERE <include refid="PublicSearchVisibility"/>
           AND id &gt; #{lastResourceId}
         ORDER BY id ASC
         LIMIT #{limit}
@@ -259,7 +304,7 @@
         <include refid="BaseColumnList"/>
         FROM `resource`
         WHERE id = #{id}
-          AND status = 1
+          AND <include refid="PublicSearchVisibility"/>
         LIMIT 1
     </select>
 
@@ -267,8 +312,12 @@
     <select id="selectByUploader" resultMap="ResourceResultMap">
         SELECT
         <include refid="BaseColumnList"/>
-        FROM `resource`
+        FROM `resource` AS r
         WHERE uploader_id = #{uploaderId}
+        AND (visibility = 'PUBLIC' OR (
+            <bind name="userId" value="uploaderId"/>
+            <include refid="ReadableProtectedScope"><property name="r" value="r"/></include>
+        ))
         <if test="status != null">
           AND status = #{status}
         </if>
@@ -279,8 +328,12 @@
     <!-- 与列表查询保持同一过滤条件，用于 PageResult.total。 -->
     <select id="countByUploader" resultType="long">
         SELECT COUNT(1)
-        FROM `resource`
+        FROM `resource` AS r
         WHERE uploader_id = #{uploaderId}
+        AND (visibility = 'PUBLIC' OR (
+            <bind name="userId" value="uploaderId"/>
+            <include refid="ReadableProtectedScope"><property name="r" value="r"/></include>
+        ))
         <if test="status != null">
           AND status = #{status}
         </if>
@@ -292,7 +345,25 @@
         FROM `resource`
         WHERE uploader_id = #{uploaderId}
           AND file_id = #{fileId}
+          AND visibility = 'PUBLIC' AND scope_key = 0
           AND status IN (0, 1)
+    </select>
+
+    <select id="countActiveInSpace" resultType="long">
+        SELECT COUNT(1) FROM `resource`
+        WHERE uploader_id = #{uploaderId} AND file_id = #{fileId}
+          AND active_duplicate_guard = 1 AND visibility = #{visibility} AND scope_key = #{scopeKey}
+    </select>
+
+    <select id="selectSpaceResources" resultMap="ResourceResultMap">
+        SELECT <include refid="BaseColumnList"/> FROM `resource` AS r
+        <include refid="SpaceSearchWhere"/>
+        ORDER BY id DESC LIMIT #{offset}, #{pageSize}
+    </select>
+
+    <select id="countSpaceResources" resultType="long">
+        SELECT COUNT(1) FROM `resource` AS r
+        <include refid="SpaceSearchWhere"/>
     </select>
 
     <!-- 公开搜索列表只返回审核通过资料，并通过白名单片段控制排序字段和方向。 -->
@@ -336,7 +407,7 @@
         SELECT
         <include refid="BaseColumnList"/>
         FROM `resource`
-        WHERE status = 0
+        WHERE visibility = 'PUBLIC' AND status = 0
         <if test="courseName != null and courseName != ''">
           AND course_name LIKE CONCAT('%', #{courseName}, '%')
         </if>
@@ -354,7 +425,7 @@
     <select id="countPendingReviews" resultType="long">
         SELECT COUNT(1)
         FROM `resource`
-        WHERE status = 0
+        WHERE visibility = 'PUBLIC' AND status = 0
         <if test="courseName != null and courseName != ''">
           AND course_name LIKE CONCAT('%', #{courseName}, '%')
         </if>
@@ -367,7 +438,7 @@
     </select>
 
     <select id="selectVisibilityById" resultMap="ResourceResultMap">
-        SELECT id, status, revision FROM `resource` WHERE id = #{id}
+        SELECT id, status, revision, visibility FROM `resource` WHERE id = #{id}
     </select>
 
     <select id="selectByIdForUpdate" resultMap="ResourceResultMap">
@@ -378,7 +449,8 @@
         UPDATE `resource`
         SET title = #{resource.title}, description = #{resource.description}, category_id = #{resource.categoryId},
             course_name = #{resource.courseName}, resource_type = #{resource.resourceType}, tags = #{resource.tags},
-            file_id = #{resource.fileId}, status = 0, revision = revision + 1,
+            file_id = #{resource.fileId}, download_name = #{resource.downloadName},
+            status = #{resource.status}, revision = revision + 1,
             reject_reason = NULL, offline_reason = NULL, approved_at = NULL, offline_at = NULL
         WHERE id = #{resource.id} AND uploader_id = #{resource.uploaderId}
           AND status IN (0, 1, 2) AND revision = #{revision}
@@ -401,7 +473,7 @@
             offline_reason = NULL,
             offline_at = NULL
         WHERE id = #{resourceId}
-          AND status = 0
+          AND visibility = 'PUBLIC' AND status = 0
           AND revision = #{revision}
     </update>
 
@@ -415,7 +487,7 @@
             offline_reason = NULL,
             offline_at = NULL
         WHERE id = #{resourceId}
-          AND status = 0
+          AND visibility = 'PUBLIC' AND status = 0
           AND revision = #{revision}
     </update>
 
@@ -427,7 +499,7 @@
             offline_reason = #{offlineReason},
             offline_at = #{offlineAt}
         WHERE id = #{resourceId}
-          AND status = 1
+          AND <include refid="PublicSearchVisibility"/>
           AND revision = #{revision}
     </update>
 
@@ -457,7 +529,7 @@
         UPDATE `resource`
         SET hot_score = #{hotScore}
         WHERE id = #{resourceId}
-          AND status = 1
+          AND <include refid="PublicSearchVisibility"/>
     </update>
 
 </mapper>

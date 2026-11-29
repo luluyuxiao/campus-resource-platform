@@ -185,7 +185,7 @@ public class HotRankingMaintenanceServiceImpl implements HotRankingMaintenanceSe
     }
 
     private boolean isApprovedResource(Resource resource) {
-        return resource != null && resource.getId() != null && resource.getId() > 0 && resource.isApproved();
+        return resource != null && resource.getId() != null && resource.getId() > 0 && resource.isVisibleToPublic();
     }
 
     private Long parsePositiveResourceId(String value) {

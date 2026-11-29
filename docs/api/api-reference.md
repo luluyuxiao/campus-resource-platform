@@ -1817,3 +1817,24 @@ Redis 未装配或读取异常时，日/周/月返回空列表，不用历史总
 ## 认证刷新协议说明入口
 
 正式契约已同步到 [3.2 登录](#32-用户登录)、[3.3 退出](#33-用户退出登录) 和 [3.5 刷新](#35-刷新登录凭据)。端到端流程、错误优先顺序、旧客户端与存储边界见 [生命周期指南](../modules/01-auth-token-lifecycle.md)。本轮仅文档同步，不代表代码已合入main或部署。
+
+## 个人与团队空间
+
+以下接口都需要 Bearer Token，响应使用统一 API 包装。没有活动团队关系时，查询团队和读取资料返回 `40401`。成员有访问权但角色不足时，管理动作返回 `40301`。团队所有者未转让所有权直接退出时返回 `40901`。
+
+| 方法与路径（相对 `/api/v1`） | 参数与行为 |
+| --- | --- |
+| `GET /spaces` | 返回 `teams` 与 `invitations`，每项含 `id`、`name`、`role`、`accepted`。 |
+| `POST /spaces/teams` | `{ "name": "课程小组" }`。创建团队与所有者成员关系。 |
+| `GET /spaces/teams/{teamId}` | 返回团队、当前角色和 `members`。所有者、管理员可同时查看待接受记录。 |
+| `POST /spaces/teams/{teamId}/invitations` | `{ "username": "student01" }`。邀请已启用的现有用户。 |
+| `POST /spaces/teams/{teamId}/join` | 当前受邀用户接受邀请。重复接受按幂等处理。 |
+| `DELETE /spaces/teams/{teamId}/membership` | 当前用户退出团队或拒绝邀请。 |
+| `PUT /spaces/teams/{teamId}/members/{userId}/role` | `{ "role": "ADMIN" }`。所有者可向其他成员赋予 `MEMBER`、`ADMIN` 或转让为 `OWNER`。 |
+| `DELETE /spaces/teams/{teamId}/members/{userId}` | 移除成员或撤回邀请，遵守团队角色层级。 |
+| `GET /spaces/resources` | `teamId` 缺省时为个人私有空间。支持 `keyword`、`pageNo`、`pageSize`。 |
+| `GET /spaces/resources/{resourceId}` | 读取当前有权访问的空间资料详情。 |
+
+`POST /resources` 新增可选字段 `visibility`、`teamId`、`fileName`。默认 `PUBLIC`。使用 `TEAM` 时必须同时指定团队 ID，使用 `PRIVATE` 或 `PUBLIC` 时不传团队 ID。空间资料保存时返回 `statusName=AVAILABLE`。编辑资料保持原可见性，可以替换文件和提供新的下载名。
+
+预览和下载复用已有的 `/resources/{id}/preview`、`/resources/{id}/download-records` 和 `/download-records/{id}/file`，每次检查当前文件版本与访问权限。公开详情 `GET /resources/{id}` 仅服务于公开范围。 [权限与迁移](../campushub/RESOURCE_SPACES.md)

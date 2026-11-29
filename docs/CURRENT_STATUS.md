@@ -1,5 +1,9 @@
 # 当前项目状态
 
+## 个人与团队空间（2026-11-29）
+
+- 个人和团队资料接入空间内检索、预览和下载。已用旧链接和未兑换下载票据验证退队撤权，后端 383 项、前端 140 项通过。 [迁移](campushub/RESOURCE_SPACES.md) · [验收](campushub/TEST_REPORT.md#个人与团队空间验收)
+
 ## 全文索引运维（2026-11-29）
 
 - 管理员查看索引积压、重试时间、失败分类及最近 Elasticsearch 探测，可按资料查询和手动提前重试。真实 RabbitMQ 与 Elasticsearch 停机恢复均通过。后端 370 项、前端 133 项通过。 [部署与回退](campushub/SEARCH_INDEX_OPERATIONS.md) · [验收](campushub/TEST_REPORT.md#全文索引运维验收)

@@ -1,5 +1,7 @@
 package com.john.campus.controller;
 
+import static org.hamcrest.Matchers.allOf;
+import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -71,7 +73,8 @@ class ResourcePreviewControllerTest {
                 .andExpect(content().bytes(bytes))
                 .andExpect(header().longValue(HttpHeaders.CONTENT_LENGTH, bytes.length))
                 .andExpect(header().string(HttpHeaders.CONTENT_DISPOSITION, "inline"))
-                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store, private"))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL,
+                        allOf(containsString("private"), containsString("no-store"))))
                 .andExpect(header().string("X-Content-Type-Options", "nosniff"))
                 .andExpect(header().string("Content-Security-Policy", "sandbox"))
                 .andExpect(header().string("X-Preview-Format", "txt"))

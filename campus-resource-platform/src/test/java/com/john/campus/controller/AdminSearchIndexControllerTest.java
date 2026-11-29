@@ -2,6 +2,8 @@ package com.john.campus.controller;
 
 import static com.john.campus.interceptor.JwtAuthenticationInterceptor.AUTHORIZATION_HEADER;
 import static com.john.campus.interceptor.JwtAuthenticationInterceptor.BEARER_PREFIX;
+import static org.hamcrest.Matchers.allOf;
+import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -77,11 +79,13 @@ class AdminSearchIndexControllerTest {
 
         mvc.perform(retry().header(AUTHORIZATION_HEADER, BEARER_PREFIX + "admin"))
                 .andExpect(status().isOk())
-                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"));
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL,
+                        allOf(containsString("private"), containsString("no-store"))));
         mvc.perform(retry().header(AUTHORIZATION_HEADER, BEARER_PREFIX + "admin"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value(ErrorCode.RESOURCE_STATUS_INVALID.getCode()))
-                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"));
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL,
+                        allOf(containsString("private"), containsString("no-store"))));
     }
 
     private static MockHttpServletRequestBuilder retry() {

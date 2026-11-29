@@ -1,17 +1,21 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { addFavorite, getFavoriteStatus, removeFavorite } from '../api/favorites'
 import { createDownloadRecord, downloadFile } from '../api/downloads'
 import { getResourceDetail } from '../api/resources'
+import { spaces } from '../api/spaces'
 import ResourcePreviewDialog from '../components/ResourcePreviewDialog.vue'
 import { session } from '../state/session'
 import type { ResourceDetail, ResourcePreviewTarget } from '../types/resource'
 import { getResourceStatusLabel, getResourceTypeLabel } from '../types/enums'
 import { formatDateTime } from '../utils/format'
 import { saveDownloadBlob } from '../utils/file-download'
+import { ApiBusinessError } from '../utils/request'
+import { useSessionRequestScope } from '../utils/session-request-scope'
 
+const props = defineProps<{ space?: boolean }>()
 const route = useRoute()
 const router = useRouter()
 const detail = ref<ResourceDetail | null>(null)
@@ -26,6 +30,38 @@ const downloadLoading = ref(false)
 const downloadError = ref('')
 const downloadNotice = ref('')
 const preview = ref<ResourcePreviewTarget | null>(null)
+const backRoute = { name: props.space ? 'personal-space' : 'search' }
+const backLabel = props.space ? '返回我的空间' : '返回资料搜索'
+let latest = 0
+
+function clearSpaceDetail() {
+  latest++
+  detail.value = null
+  preview.value = null
+  favorited.value = false
+  errorMessage.value = favoriteError.value = downloadError.value = downloadNotice.value = ''
+  favoriteLoading.value = downloadLoading.value = loading.value = false
+}
+
+const begin = useSessionRequestScope(() => {
+  if (props.space) clearSpaceDetail()
+}, () => {
+  if (props.space) void refreshSpaceDetail()
+})
+
+async function refreshSpaceDetail() {
+  if (!props.space) return
+  clearSpaceDetail()
+  await loadDetail()
+  if (detail.value) await loadFavoriteStatus()
+}
+
+function hideRevokedSpace(error: unknown) {
+  if (props.space && error instanceof ApiBusinessError && [40301, 40401].includes(error.code)) {
+    clearSpaceDetail()
+    errorMessage.value = error.message
+  }
+}
 
 function getResourceId(): number | null {
   const rawResourceId = route.params.resourceId
@@ -42,16 +78,20 @@ async function loadDetail() {
     return
   }
 
+  const scope = props.space ? begin() : undefined
+  if (scope === null) return
+  const call = ++latest
+  const isCurrent = () => call === latest && (!scope || scope.isCurrent())
   loading.value = true
   errorMessage.value = ''
 
   try {
-    // 公开详情由后端严格限制为 APPROVED，前端只负责呈现真实返回字段。
-    detail.value = await getResourceDetail(resourceId)
+    const result = scope ? await spaces.resource(resourceId, scope.signal) : await getResourceDetail(resourceId)
+    if (isCurrent()) detail.value = result
   } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : '资料详情加载失败'
+    if (isCurrent()) errorMessage.value = error instanceof Error ? error.message : '资料详情加载失败'
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 
@@ -63,11 +103,17 @@ async function loadFavoriteStatus() {
     return
   }
 
+  const scope = props.space ? begin() : undefined
+  if (scope === null) return
+  const call = latest
+  const isCurrent = () => !scope || (call === latest && scope.isCurrent())
   favoriteError.value = ''
-
   try {
-    favorited.value = (await getFavoriteStatus(resourceId)).favorited
+    const result = await getFavoriteStatus(resourceId)
+    if (isCurrent()) favorited.value = result.favorited
   } catch (error) {
+    if (!isCurrent()) return
+    hideRevokedSpace(error)
     favoriteError.value = error instanceof Error ? error.message : '收藏状态加载失败'
   }
 }
@@ -86,11 +132,14 @@ async function toggleFavorite() {
     return
   }
 
+  const scope = props.space ? begin() : undefined
+  if (scope === null) return
   favoriteLoading.value = true
   favoriteError.value = ''
 
   try {
     const result = favorited.value ? await removeFavorite(resourceId) : await addFavorite(resourceId)
+    if (scope && !scope.isCurrent()) return
     favorited.value = result.favorited
 
     if (detail.value) {
@@ -99,9 +148,11 @@ async function toggleFavorite() {
 
     ElMessage.success(result.favorited ? '已收藏资料' : '已取消收藏')
   } catch (error) {
+    if (scope && !scope.isCurrent()) return
+    hideRevokedSpace(error)
     favoriteError.value = error instanceof Error ? error.message : '收藏操作失败'
   } finally {
-    favoriteLoading.value = false
+    if (!scope || scope.isCurrent()) favoriteLoading.value = false
   }
 }
 
@@ -119,21 +170,29 @@ async function startDownload() {
     return
   }
 
+  const scope = props.space ? begin() : undefined
+  if (scope === null) return
   downloadLoading.value = true
   downloadError.value = ''
   downloadNotice.value = ''
 
   try {
-    const record = await createDownloadRecord(resourceId)
-    const file = await downloadFile(record.downloadRecordId, record.downloadTicket)
+    const record = scope ? await createDownloadRecord(resourceId, detail.value?.revision, scope.signal)
+      : await createDownloadRecord(resourceId)
+    if (scope && !scope.isCurrent()) return
+    const file = scope ? await downloadFile(record.downloadRecordId, record.downloadTicket, scope.signal)
+      : await downloadFile(record.downloadRecordId, record.downloadTicket)
+    if (scope && !scope.isCurrent()) return
 
     saveDownloadBlob(file.blob, file.fileName)
     downloadNotice.value = record.counted ? '下载已开始，本次下载已计入统计。' : '下载已开始，本次下载未确认计入统计。'
   } catch (error) {
     // 42901 等业务错误在请求层已保留后端 message，页面不伪造限流文案。
+    if (scope && !scope.isCurrent()) return
+    hideRevokedSpace(error)
     downloadError.value = error instanceof Error ? error.message : '下载失败'
   } finally {
-    downloadLoading.value = false
+    if (!scope || scope.isCurrent()) downloadLoading.value = false
   }
 }
 
@@ -147,9 +206,23 @@ function openPreview() {
   preview.value = { resourceId, revision, title, scope: 'public' }
 }
 
+function restoreProtectedDetail(event: PageTransitionEvent) {
+  if (event.persisted) void refreshSpaceDetail()
+}
+
 onMounted(() => {
-  void loadDetail()
-  void loadFavoriteStatus()
+  if (props.space) {
+    void refreshSpaceDetail()
+    window.addEventListener('focus', refreshSpaceDetail)
+    window.addEventListener('pageshow', restoreProtectedDetail)
+  } else {
+    void loadDetail()
+    void loadFavoriteStatus()
+  }
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('focus', refreshSpaceDetail)
+  window.removeEventListener('pageshow', restoreProtectedDetail)
 })
 </script>
 
@@ -157,15 +230,15 @@ onMounted(() => {
   <section class="resource-detail-view" v-loading="loading">
     <el-alert v-if="errorMessage" type="error" :title="errorMessage" :closable="false" show-icon>
       <template #default>
-        <RouterLink :to="{ name: 'search' }">返回资料搜索</RouterLink>
+        <RouterLink :to="backRoute">{{ backLabel }}</RouterLink>
       </template>
     </el-alert>
 
     <article v-else-if="detail" class="resource-detail-view__surface">
-      <RouterLink class="resource-detail-view__back" :to="{ name: 'search' }">‹ 返回资料搜索</RouterLink>
+      <RouterLink class="resource-detail-view__back" :to="backRoute">‹ {{ backLabel }}</RouterLink>
       <header class="resource-detail-view__header">
         <h1>{{ detail.title }}</h1>
-        <el-tag round type="success">{{ getResourceStatusLabel(detail.status) }}</el-tag>
+        <el-tag round type="success">{{ space ? '空间资料' : getResourceStatusLabel(detail.status) }}</el-tag>
       </header>
 
       <p class="resource-detail-view__description">{{ detail.description || '暂无资料简介' }}</p>
@@ -211,7 +284,7 @@ onMounted(() => {
       <div class="resource-detail-view__statistics">
         <el-statistic title="下载量" :value="detail.downloadCount" />
         <el-statistic title="收藏量" :value="detail.favoriteCount" />
-        <el-statistic title="热度分" :value="detail.hotScore" />
+        <el-statistic v-if="!space" title="热度分" :value="detail.hotScore" />
       </div>
     </article>
     <ResourcePreviewDialog v-model="preview" />

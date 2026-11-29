@@ -1,16 +1,33 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { spaces } from '../api/spaces'
 import { getCategories } from '../api/categories'
 import { cancelUploadSession, checkFileDuplicate, getUploadSessionConfig, uploadFile } from '../api/files'
 import { createResource, getMyResourceForEdit, updateMyResource } from '../api/resources'
 import type { CategoryItem } from '../types/category'
-import type { CreateResourceResult, MyResourceEdit } from '../types/resource'
+import type { CreateResourceResult, MyResourceEdit, ResourceVisibility } from '../types/resource'
 import { getResourceStatusLabel, getResourceTypeLabel } from '../types/enums'
 import { calculateFileMd5 } from '../utils/file-md5'
 import { uploadResumableFile } from '../utils/resumable-upload'
 import { session } from '../state/session'
 
-const props = defineProps<{ editResourceId?: number }>()
+const props = defineProps<{ editResourceId?: number; requestedVisibility?: unknown; requestedTeamId?: unknown }>()
+const createVisibility = computed<ResourceVisibility | null>(() => {
+  if (props.requestedVisibility === undefined && props.requestedTeamId === undefined) return 'PUBLIC'
+  if (props.requestedVisibility === 'PRIVATE' && props.requestedTeamId === undefined) return 'PRIVATE'
+  if (props.requestedVisibility === 'TEAM' && typeof props.requestedTeamId === 'string'
+      && /^\d+$/.test(props.requestedTeamId) && Number.isSafeInteger(Number(props.requestedTeamId))
+      && Number(props.requestedTeamId) > 0) return 'TEAM'
+  return null
+})
+const teamId = computed(() => createVisibility.value === 'TEAM' ? Number(props.requestedTeamId) : undefined)
+const teamName = ref('')
+const scopeError = ref('')
+const editVisibility = ref<ResourceVisibility>('PUBLIC')
+const protectedUpload = computed(() => isEditing.value ? editVisibility.value !== 'PUBLIC' : createVisibility.value !== 'PUBLIC')
+const destination = computed(() => createVisibility.value === 'TEAM' ? teamName.value || '团队空间'
+  : createVisibility.value === 'PRIVATE' ? '个人私有空间' : '公开分享')
+
 
 const selectedFile = ref<File | null>(null)
 const fileId = ref<number | null>(null)
@@ -36,12 +53,14 @@ const completing = ref(false)
 const cancelling = ref(false)
 let activeUpload: AbortController | undefined
 let activeCancellation: AbortController | undefined
-const fileInputDisabled = computed(() => processing.value || cancelling.value || submitting.value || (isEditing.value && editRevision.value === null))
+const canUseDestination = computed(() => isEditing.value || (createVisibility.value !== null
+  && (teamId.value === undefined || !!teamName.value)))
+const fileInputDisabled = computed(() => !canUseDestination.value || processing.value || cancelling.value || submitting.value || (isEditing.value && editRevision.value === null))
 const singleRequestLimit = 50 * 1024 * 1024
 const chunkThreshold = 8 * 1024 * 1024
 
 /** 资料创建前的必填项由前端快速提示，后端仍负责最终参数和业务校验。 */
-const canSubmitResource = computed(() => fileId.value !== null
+const canSubmitResource = computed(() => canUseDestination.value && fileId.value !== null
   && !processing.value
   && !cancelling.value
   && !formLoading.value
@@ -192,12 +211,14 @@ async function loadCategories() {
   }
 }
 
-watch(() => props.editResourceId, async (resourceId, _, onCleanup) => {
+watch([() => props.editResourceId, session.generation, session.logoutPending], async ([resourceId], _, onCleanup) => {
   activeUpload?.abort()
   activeCancellation?.abort()
   let active = true
   onCleanup(() => { active = false })
   editRevision.value = null
+  editVisibility.value = 'PUBLIC'
+  submitting.value = false
   editResult.value = null
   originalFileId.value = null
   keepOriginalFile()
@@ -206,7 +227,7 @@ watch(() => props.editResourceId, async (resourceId, _, onCleanup) => {
   createResult.value = null
   formLoading.value = false
   metadata.value = { title: '', description: '', categoryId: undefined, courseName: '', resourceType: undefined, tags: '' }
-  if (resourceId === undefined) return
+  if (resourceId === undefined || session.logoutPending.value) return
   if (!Number.isSafeInteger(resourceId) || resourceId <= 0) {
     formError.value = '资料 ID 不合法'
     return
@@ -215,6 +236,7 @@ watch(() => props.editResourceId, async (resourceId, _, onCleanup) => {
   try {
     const item = await getMyResourceForEdit(resourceId)
     if (!active) return
+    editVisibility.value = item.visibility ?? 'PUBLIC'
     editRevision.value = item.revision
     originalFileId.value = item.fileId
     fileId.value = item.fileId
@@ -241,12 +263,15 @@ async function submitResource() {
     return
   }
 
+  const expected = session.snapshot()
+  const stillCurrent = () => session.matches(expected, false) && !session.logoutPending.value
   submitting.value = true
   submitError.value = ''
 
   try {
     const data = {
       fileId: fileId.value,
+      ...(selectedFile.value ? { fileName: selectedFile.value.name } : {}),
       title: metadata.value.title.trim(),
       description: metadata.value.description.trim() || undefined,
       categoryId: metadata.value.categoryId,
@@ -257,19 +282,36 @@ async function submitResource() {
     const resourceId = props.editResourceId
     if (resourceId !== undefined && editRevision.value !== null) {
       const saved = await updateMyResource(resourceId, { ...data, revision: editRevision.value })
+      if (!stillCurrent()) return
       editRevision.value = saved.revision
       originalFileId.value = saved.fileId
       editResult.value = saved
     } else {
-      createResult.value = await createResource(data)
+      const target = createVisibility.value
+      if (!target) return
+      const result = await createResource(target === 'PUBLIC' ? data : { ...data, visibility: target, teamId: teamId.value })
+      if (stillCurrent()) createResult.value = result
     }
   } catch (error) {
-    submitError.value = error instanceof Error ? error.message : '提交资料失败'
+    if (stillCurrent()) submitError.value = error instanceof Error ? error.message : '提交资料失败'
   } finally {
-    submitting.value = false
+    if (stillCurrent()) submitting.value = false
   }
 }
 
+watch([teamId, session.generation, session.logoutPending], async ([id], _, onCleanup) => {
+  teamName.value = ''
+  scopeError.value = createVisibility.value === null ? '上传空间无效，请从我的空间重新进入。' : ''
+  if (id === undefined || session.logoutPending.value) return
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  try {
+    const team = await spaces.team(id, controller.signal)
+    if (!controller.signal.aborted) teamName.value = team.name
+  } catch (error) {
+    if (!controller.signal.aborted) scopeError.value = error instanceof Error ? error.message : '团队不可用'
+  }
+}, { immediate: true })
 onMounted(() => {
   void loadCategories()
 })
@@ -280,7 +322,9 @@ onMounted(() => {
     <el-card v-loading="formLoading" shadow="never">
       <template #header>{{ isEditing ? '编辑资料' : '上传文件' }}</template>
       <el-alert v-if="formError" type="error" :title="formError" :closable="false" show-icon />
-      <p v-if="isEditing" class="description">可保留或替换当前文件。提交后资料重新进入审核，审核期间暂不公开。</p>
+      <el-alert v-if="scopeError" type="error" :title="scopeError" :closable="false" />
+      <p v-if="!isEditing && protectedUpload && !scopeError" class="description">上传到 {{ destination }}</p>
+      <p v-if="isEditing" class="description">{{ protectedUpload ? '可保留或替换当前文件，修改后仍在原空间可见。' : '可保留或替换当前文件。提交后资料重新进入审核，审核期间暂不公开。' }}</p>
       <div class="upload-view__picker" :class="{ 'is-busy': fileInputDisabled }">
         <label class="upload-view__picker-label">
           <span>{{ selectedFile ? '重新选择' : isEditing ? '替换文件' : '选择文件' }}</span>
@@ -327,15 +371,16 @@ onMounted(() => {
           <el-col :span="12"><el-form-item label="标签"><el-input v-model="metadata.tags" data-test="metadata-tags" placeholder="逗号分隔" /></el-form-item></el-col>
         </el-row>
         <el-alert v-if="submitError" class="upload-view__alert" type="error" :title="submitError" :closable="false" show-icon />
-        <el-button data-test="metadata-submit" type="primary" :loading="submitting" :disabled="!canSubmitResource" native-type="submit">{{ isEditing ? '提交审核' : '提交资料' }}</el-button>
+        <el-button data-test="metadata-submit" type="primary" :loading="submitting" :disabled="!canSubmitResource" native-type="submit">{{ isEditing ? (protectedUpload ? '保存修改' : '提交审核') : (protectedUpload ? '保存到空间' : '提交资料') }}</el-button>
       </el-form>
 
-      <el-result v-if="createResult" icon="success" title="资料已创建，等待管理员审核" :sub-title="`资料 ID：${createResult.resourceId}；状态：${getResourceStatusLabel(createResult.status)}`">
+      <el-result v-if="createResult" icon="success" :title="protectedUpload ? '资料已保存到空间' : '资料已创建，等待管理员审核'" :sub-title="protectedUpload ? destination : `资料 ID：${createResult.resourceId}；状态：${getResourceStatusLabel(createResult.status)}`">
         <template #extra>
-          <el-link data-test="my-uploads-link" href="/me/uploads" type="primary">查看我的上传</el-link>
+          <RouterLink v-if="protectedUpload" :to="{ name: 'space-resource-detail', params: { resourceId: createResult.resourceId } }">查看空间资料</RouterLink>
+          <el-link v-else data-test="my-uploads-link" href="/me/uploads" type="primary">查看我的上传</el-link>
         </template>
       </el-result>
-      <el-result v-if="editResult" icon="success" title="资料已更新，等待管理员审核">
+      <el-result v-if="editResult" icon="success" :title="protectedUpload ? '空间资料已更新' : '资料已更新，等待管理员审核'">
         <template #extra><el-link href="/me/uploads" type="primary">返回我的上传</el-link></template>
       </el-result>
     </el-card>

@@ -31,6 +31,7 @@
 | 资料管理 | 创建、所有者编辑和逻辑删除、拒绝后重提、公开详情、我的上传、有效状态下的重复提交约束 |
 | 管理员审核 | 待审核列表、PDF / 图片 / 文本预览、原件下载、版本校验、通过 / 拒绝 / 下架、审核流水 |
 | 资料搜索 | 关键词、分类、课程、类型、标签筛选，分页、排序白名单、热门搜索词 |
+| 个人与团队空间 | 私有笔记、团队资料、邀请、角色转让、退出及即时撤权。 [空间设计](docs/campushub/RESOURCE_SPACES.md) |
 | 下载与收藏 | 用户 / IP 下载限流、一次性下载票据、下载记录、幂等收藏、我的收藏 |
 | 排行榜 | 上海自然日 / 周 / 月资料与热词榜、累计总榜、下载 / 收藏联动、下载增量同步、热度快照、管理员总榜重建 |
 | 演示前端 | 登录注册、搜索、详情、上传、个人中心、管理员审核和榜单管理 |
@@ -145,7 +146,7 @@ SHOW TABLES;
 exit
 ```
 
-已有旧数据库请按版本应用缺失的迁移。第一阶段资料生命周期要求 `resource.revision`，旧库缺列时执行 `20261128_resource_revision.sql`。`CREATE TABLE IF NOT EXISTS` 不会给旧表补列和索引。下载同步协议升级另有旧批次处理要求。 [数据库变更记录](docs/database/database-change-log.md) · [运行手册](docs/07-project-runbook.md#32-已有数据库升级)
+已有旧数据库请按版本应用缺失的迁移。第一阶段资料生命周期要求 `resource.revision`，旧库缺列时执行 `20261128_resource_revision.sql`。`CREATE TABLE IF NOT EXISTS` 不会给旧表补列和索引。下载同步协议升级另有旧批次处理要求。个人与团队空间要求先停旧 API 和索引 worker，再执行空间迁移并补充成员关系单表权限。 [空间迁移与回退](docs/campushub/RESOURCE_SPACES.md#迁移与回退) [数据库变更记录](docs/database/database-change-log.md) · [运行手册](docs/07-project-runbook.md#32-已有数据库升级)
 
 ### 3. 启动后端
 

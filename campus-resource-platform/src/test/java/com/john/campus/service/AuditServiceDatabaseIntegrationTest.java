@@ -77,7 +77,7 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @MybatisTest
 @Import({MyBatisConfig.class, AdminAuthorization.class, AuditServiceImpl.class, RankingServiceImpl.class,
-        ResourceServiceImpl.class, FavoriteServiceImpl.class, SearchServiceImpl.class,
+        ResourceServiceImpl.class, FavoriteServiceImpl.class, SearchServiceImpl.class, SpaceAccess.class,
         AuditServiceDatabaseIntegrationTest.NotificationFixture.class})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @TestPropertySource(properties = {

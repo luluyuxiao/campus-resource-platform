@@ -11,6 +11,7 @@ import com.john.campus.mapper.FavoriteMapper;
 import com.john.campus.mapper.ResourceMapper;
 import com.john.campus.service.FavoriteService;
 import com.john.campus.service.RankingService;
+import com.john.campus.service.SpaceAccess;
 import com.john.campus.vo.FavoriteResultVO;
 import com.john.campus.vo.FavoriteStatusVO;
 import com.john.campus.vo.MyFavoriteVO;
@@ -69,16 +70,18 @@ public class FavoriteServiceImpl implements FavoriteService {
      * 收藏状态提交成功后的热度副作用；其 Redis 写入失败不影响 MySQL 收藏关系和收藏数。
      */
     private final RankingService rankingService;
+    private final SpaceAccess spaceAccess;
 
     public FavoriteServiceImpl(
             FavoriteMapper favoriteMapper,
             ResourceMapper resourceMapper,
             TransactionTemplate transactionTemplate,
-            RankingService rankingService) {
+            RankingService rankingService, SpaceAccess spaceAccess) {
         this.favoriteMapper = favoriteMapper;
         this.resourceMapper = resourceMapper;
         this.transactionTemplate = transactionTemplate;
         this.rankingService = rankingService;
+        this.spaceAccess = spaceAccess;
     }
 
     /**
@@ -91,24 +94,24 @@ public class FavoriteServiceImpl implements FavoriteService {
         // 用户身份只能从 JWT 上下文读取，避免客户端伪造 userId 收藏他人资料。
         Long userId = UserContextHolder.getRequiredUserId();
 
-        FavoriteResultVO result;
+        FavoriteMutation mutation;
         try {
             // 事务内同时变更收藏关系和资料收藏数，任一数据库写入失败都会整体回滚。
-            result = requireTransactionResult(transactionTemplate.execute(
+            mutation = requireTransactionResult(transactionTemplate.execute(
                     transactionStatus -> activateFavoriteInTransaction(userId, resourceId)));
         } catch (DuplicateKeyException ex) {
             /*DuplicateKeyException 在事务回调内部产生，
             TransactionTemplate.execute() 完成回滚后把异常重新抛出，
             业务代码在 execute() 外部捕获它。 */
             // 唯一索引是并发重复收藏的最终兜底；事务回滚后再读取赢家记录并按幂等成功返回。
-            result = resolveDuplicateFavorite(userId, resourceId);
+            mutation = resolveDuplicateFavorite(userId, resourceId);
         }
 
-        if (!Boolean.TRUE.equals(result.duplicateIgnored())) {
+        if (mutation.publicScope() && !Boolean.TRUE.equals(mutation.result().duplicateIgnored())) {
             // 幂等重复收藏不改变 favorite_count，因此也不能重复增加排行榜分数。
             recordFavoriteHeatSafely(resourceId, true);
         }
-        return result;
+        return mutation.result();
     }
 
     /**
@@ -119,18 +122,22 @@ public class FavoriteServiceImpl implements FavoriteService {
         validateResourceId(resourceId);
         Long userId = UserContextHolder.getRequiredUserId();
         // 条件状态更新和收藏数递减必须在同一事务内，防止并发取消导致关系与计数不一致。
-        FavoriteResultVO result = requireTransactionResult(transactionTemplate.execute(
+        FavoriteMutation mutation = requireTransactionResult(transactionTemplate.execute(
                 transactionStatus -> cancelFavoriteInTransaction(userId, resourceId)));
 
         // 能走到这里说明 1 -> 0 条件更新和收藏数递减均已提交，才允许扣减热度。
-        recordFavoriteHeatSafely(resourceId, false);
-        return result;
+        if (mutation.publicScope()) recordFavoriteHeatSafely(resourceId, false);
+        return mutation.result();
     }
 
     @Override
     public FavoriteStatusVO getFavoriteStatus(Long resourceId) {
         validateResourceId(resourceId);
         Long userId = UserContextHolder.getRequiredUserId();
+        Resource resource = resourceMapper.selectById(resourceId);
+        if (resource != null && !resource.isPublicScope() && !spaceAccess.canReadResourceScope(resource, userId)) {
+            return new FavoriteStatusVO(resourceId, false);
+        }
         Favorite favorite = favoriteMapper.selectByUserAndResource(userId, resourceId);
         return new FavoriteStatusVO(resourceId, isFavorited(favorite));
     }
@@ -149,7 +156,7 @@ public class FavoriteServiceImpl implements FavoriteService {
         List<Favorite> favorites = favoriteMapper.selectByUser(userId, offset, pageSize);
         long total = favoriteMapper.countByUser(userId);
         // 先批量读取资料，避免对列表中的每条收藏分别查询 resource 表形成 N+1 问题。
-        Map<Long, Resource> resourceMap = loadResources(favorites);
+        Map<Long, Resource> resourceMap = loadResources(favorites, userId);
         List<MyFavoriteVO> records = favorites.stream()
                 .map(favorite -> toMyFavoriteVO(favorite, resourceMap.get(favorite.getResourceId())))
                 .toList();
@@ -159,7 +166,7 @@ public class FavoriteServiceImpl implements FavoriteService {
     /**
      * 事务内激活收藏关系：先二次校验资料状态，再新增或恢复记录，最后原子增加收藏数。
      */
-    private FavoriteResultVO activateFavoriteInTransaction(Long userId, Long resourceId) {
+    private FavoriteMutation activateFavoriteInTransaction(Long userId, Long resourceId) {
         Resource resource = requireApprovedResource(resourceId);
         Favorite existing = favoriteMapper.selectByUserAndResource(userId, resourceId);
         if (isFavorited(existing)) {
@@ -182,7 +189,9 @@ public class FavoriteServiceImpl implements FavoriteService {
                 // 并发请求可能已先恢复收藏；重新读取后若已生效，仍按幂等成功返回。
                 Favorite latestFavorite = favoriteMapper.selectByUserAndResourceForUpdate(userId, resourceId);
                 if (isFavorited(latestFavorite)) {
-                    return toFavoriteResult(requireApprovedResource(resourceMapper.selectByIdForUpdate(resourceId)), true, true);
+                    Resource latest = requireApprovedResource(resourceMapper.selectByIdForUpdate(resourceId));
+                    spaceAccess.requireResourceScope(latest, userId);
+                    return toFavoriteResult(latest, true, true);
                 }
                 throw new BusinessException(ErrorCode.RESOURCE_STATUS_INVALID, "收藏状态已变化，请重试");
             }
@@ -198,13 +207,14 @@ public class FavoriteServiceImpl implements FavoriteService {
     /**
      * 事务内取消收藏：状态条件更新成功后才递减收藏数，避免并发重复取消导致多次扣减。
      */
-    private FavoriteResultVO cancelFavoriteInTransaction(Long userId, Long resourceId) {
+    private FavoriteMutation cancelFavoriteInTransaction(Long userId, Long resourceId) {
         Favorite existing = favoriteMapper.selectByUserAndResource(userId, resourceId);
         if (!isFavorited(existing)) {
             // 取消不存在或已取消的记录没有可递减的计数，统一视为资源不存在。
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "收藏记录不存在或已取消");
         }
 
+        loadResource(resourceId);
         // 条件更新要求旧状态仍为已收藏，保证两个并发取消请求至多一个进入计数递减分支。
         int changed = favoriteMapper.updateStatus(
                 existing.getId(), Favorite.STATUS_FAVORITED, Favorite.STATUS_CANCELED);
@@ -221,11 +231,12 @@ public class FavoriteServiceImpl implements FavoriteService {
     /**
      * 处理并发新增导致的唯一索引异常；当前已收藏则返回幂等成功，取消状态则在新事务中恢复收藏。
      */
-    private FavoriteResultVO resolveDuplicateFavorite(Long userId, Long resourceId) {
+    private FavoriteMutation resolveDuplicateFavorite(Long userId, Long resourceId) {
+        Resource resource = requireApprovedResource(resourceId);
         Favorite existing = favoriteMapper.selectByUserAndResource(userId, resourceId);
         if (isFavorited(existing)) {
             // 另一个并发请求已完成收藏，当前请求无需再执行任何写操作。
-            return toFavoriteResult(requireApprovedResource(resourceId), true, true);
+            return toFavoriteResult(resource, true, true);
         }
         if (existing == null) {
             // 唯一索引异常后仍查不到记录，说明写入结果不可确认，不能误报成功。
@@ -258,13 +269,14 @@ public class FavoriteServiceImpl implements FavoriteService {
         if (resource == null) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "资料不存在");
         }
+        spaceAccess.requireResourceScope(resource, UserContextHolder.getRequiredUserId());
         return resource;
     }
 
     /**
      * 批量查询列表涉及的资料，保持 FavoriteMapper 的收藏时间排序不变。
      */
-    private Map<Long, Resource> loadResources(List<Favorite> favorites) {
+    private Map<Long, Resource> loadResources(List<Favorite> favorites, long userId) {
         List<Long> resourceIds = favorites.stream()
                 .map(Favorite::getResourceId)
                 .filter(Objects::nonNull)
@@ -274,8 +286,7 @@ public class FavoriteServiceImpl implements FavoriteService {
             // 空页直接返回不可变空 Map，避免 Mapper 生成空 IN 条件。
             return Map.of();
         }
-        return resourceMapper.selectByIds(resourceIds).stream()
-                .filter(Resource::isVisibleToPublic)
+        return resourceMapper.selectReadableByIds(resourceIds, userId).stream()
                 .collect(Collectors.toMap(Resource::getId, resource -> resource, (existing, replacement) -> existing));
     }
 
@@ -304,13 +315,15 @@ public class FavoriteServiceImpl implements FavoriteService {
     /**
      * 收藏接口统一返回热度变化预留值，排行榜联动尚未纳入首版实现。
      */
-    private FavoriteResultVO toFavoriteResult(Resource resource, boolean favorited, boolean duplicateIgnored) {
-        return new FavoriteResultVO(
+    private record FavoriteMutation(FavoriteResultVO result, boolean publicScope) {}
+
+    private FavoriteMutation toFavoriteResult(Resource resource, boolean favorited, boolean duplicateIgnored) {
+        return new FavoriteMutation(new FavoriteResultVO(
                 resource.getId(),
                 favorited,
                 duplicateIgnored,
                 resource.getFavoriteCount(),
-                HOT_SCORE_DELTA_NOT_IMPLEMENTED);
+                HOT_SCORE_DELTA_NOT_IMPLEMENTED), resource.isPublicScope());
     }
 
     /**
@@ -324,7 +337,7 @@ public class FavoriteServiceImpl implements FavoriteService {
                 resource != null ? resource.getDownloadCount() : null,
                 resource != null ? resource.getFavoriteCount() : null,
                 resource != null ? resource.getCreatedAt() : null,
-                favorite.getCreatedAt());
+                favorite.getCreatedAt(), resource == null ? null : resource.getVisibility());
     }
 
     /**
@@ -363,7 +376,7 @@ public class FavoriteServiceImpl implements FavoriteService {
     /**
      * TransactionTemplate 只有在正常提交时返回结果，空结果统一转换为服务端异常。
      */
-    private FavoriteResultVO requireTransactionResult(FavoriteResultVO result) {
+    private FavoriteMutation requireTransactionResult(FavoriteMutation result) {
         if (result == null) {
             throw new BusinessException(ErrorCode.SERVER_ERROR, "收藏事务未返回结果");
         }

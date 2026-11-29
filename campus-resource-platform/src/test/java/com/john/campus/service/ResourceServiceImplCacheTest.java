@@ -57,6 +57,8 @@ class ResourceServiceImplCacheTest {
 
     @Mock
     private ObjectProvider<RankingService> rankingServiceProvider;
+    @Mock
+    private SpaceAccess spaceAccess;
 
     private ResourceService resourceService;
 
@@ -68,7 +70,7 @@ class ResourceServiceImplCacheTest {
                 fileInfoMapper,
                 categoryMapper,
                 userFileAuthorizationMapper,
-                cacheServiceProvider, rankingServiceProvider);
+                cacheServiceProvider, rankingServiceProvider, spaceAccess);
     }
 
     @AfterEach

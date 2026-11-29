@@ -148,7 +148,7 @@ public class FileServiceImpl implements FileService {
 
     private FileUploadVO reuseChunked(MultipartFile upload, FileInfo existing, long ownerId, Consumer<FileUploadVO> publish) {
         verifyReusable(upload, existing);
-        var result = toUploadVO(existing, true);
+        var result = toUploadVO(existing, true, resolveOriginalName(upload, "uploaded-file"));
         transaction.executeWithoutResult(status -> {
             fileAuthorizationService.authorizeExistingFile(existing.getId(), ownerId);
             publish.accept(result);
@@ -157,11 +157,11 @@ public class FileServiceImpl implements FileService {
         return result;
     }
 
-    FileUploadVO getCompletedChunked(long fileId, long ownerId, boolean secondUpload) {
+    FileUploadVO getCompletedChunked(long fileId, long ownerId, boolean secondUpload, String fileName) {
         FileInfo fileInfo = fileInfoMapper.selectAuthorizedNormalById(fileId, ownerId);
         if (fileInfo == null) throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "上传结果不可用");
         fileAvailabilityService.requireAvailable(fileInfo);
-        return toUploadVO(fileInfo, secondUpload);
+        return toUploadVO(fileInfo, secondUpload, fileName);
     }
 
     /**
@@ -239,7 +239,7 @@ public class FileServiceImpl implements FileService {
                 fileInfo.getId(), UserContextHolder.getRequiredUserId());
         // 授权事务成功后才写缓存；Redis 失败不影响已经提交的数据库正确性。
         fileMd5CacheService.putFound(fileInfo.getFileMd5(), fileInfo.getFileSize(), fileInfo.getId());
-        return toUploadVO(fileInfo, true);
+        return toUploadVO(fileInfo, true, resolveOriginalName(uploaded, "uploaded-file"));
     }
 
     private void verifyReusable(MultipartFile uploaded, FileInfo fileInfo) {
@@ -348,10 +348,14 @@ public class FileServiceImpl implements FileService {
      * 将文件实体与秒传标志组装为上传响应 VO，不直接对外暴露 Entity。
      */
     private FileUploadVO toUploadVO(FileInfo fileInfo, boolean secondUpload) {
+        return toUploadVO(fileInfo, secondUpload, fileInfo.getOriginalName());
+    }
+
+    private FileUploadVO toUploadVO(FileInfo fileInfo, boolean secondUpload, String fileName) {
         return new FileUploadVO(
                 fileInfo.getId(),
                 fileInfo.getFileMd5(),
-                fileInfo.getOriginalName(),
+                fileName,
                 fileInfo.getFileSize(),
                 fileInfo.getFileExt(),
                 secondUpload);

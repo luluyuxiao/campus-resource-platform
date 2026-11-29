@@ -452,7 +452,7 @@ public class RankingServiceImpl implements RankingService {
     private boolean isVisibleForRanking(Resource resource, Long categoryId) {
         return resource != null
                 && resource.getId() != null
-                && resource.isApproved()
+                && resource.isVisibleToPublic()
                 && (categoryId == null || categoryId.equals(resource.getCategoryId()));
     }
 

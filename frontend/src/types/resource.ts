@@ -1,3 +1,5 @@
+export type ResourceVisibility = 'PUBLIC' | 'PRIVATE' | 'TEAM'
+
 /** 公开资料详情接口已明确返回的字段；不包含文件存储路径和下载地址。 */
 export interface ResourceDetail {
   resourceId: number
@@ -36,12 +38,15 @@ export interface StructuredResourcePreview {
 /** 已完成文件上传后，用 fileId 创建待审核资料的请求体。 */
 export interface CreateResourceRequest {
   fileId: number
+  fileName?: string
   title: string
   description?: string
   categoryId: number
   courseName: string
   resourceType: number
   tags?: string[]
+  visibility?: ResourceVisibility
+  teamId?: number
 }
 
 /** 创建资料成功后由后端返回的待审核结果。 */
@@ -69,6 +74,8 @@ export interface MyResourceItem {
   status: number
   rejectReason: string | null
   offlineReason: string | null
+  visibility?: ResourceVisibility
+  teamId?: number | null
   createdAt: string
 }
 

@@ -1,5 +1,6 @@
 package com.john.campus.vo;
 
+import com.john.campus.enums.ResourceVisibility;
 import java.time.LocalDateTime;
 
 /**
@@ -21,5 +22,7 @@ public record MyResourceVO(
         String rejectReason,
         String offlineReason,
         LocalDateTime createdAt,
-        long revision) {
+        long revision,
+        ResourceVisibility visibility,
+        Long teamId) {
 }

@@ -59,14 +59,44 @@ describe('MyDownloadsView', () => {
     const wrapper = mount(MyDownloadsView, { global: { plugins: [ElementPlus, router] } })
     await flushPromises()
 
-    expect(getMyDownloadRecords).toHaveBeenCalledWith({ pageNo: 1, pageSize: 10 })
+    expect(getMyDownloadRecords).toHaveBeenCalledWith({ pageNo: 1, pageSize: 10 }, expect.any(AbortSignal))
     expect(wrapper.text()).toContain('数据结构期末复习提纲')
     expect(wrapper.text()).toContain('成功')
     await wrapper.get('[data-test="redownload-20001"]').trigger('click')
     await flushPromises()
-    expect(createDownloadRecord).toHaveBeenCalledWith(20001)
-    expect(downloadFile).toHaveBeenCalledWith(60002, 'history-ticket')
+    expect(createDownloadRecord).toHaveBeenCalledWith(20001, undefined, expect.any(AbortSignal))
+    expect(downloadFile).toHaveBeenCalledWith(60002, 'history-ticket', expect.any(AbortSignal))
     expect(saveDownloadBlob).toHaveBeenCalledWith(expect.any(Blob), '数据结构.pdf')
     expect(wrapper.text()).toContain('本次下载未确认计入统计')
+    wrapper.unmount()
+  })
+
+  it('账号切换后旧团队文件的迟到响应不会触发保存', async () => {
+    type Download = Awaited<ReturnType<typeof downloadFile>>
+    let reply!: (file: Download) => void
+    let oldSignal: AbortSignal | undefined
+    vi.mocked(downloadFile).mockImplementationOnce((_id, _ticket, signal) => {
+      oldSignal = signal
+      return new Promise(resolve => { reply = resolve })
+    })
+    const router = createRouter({ history: createMemoryHistory(), routes: [
+      { path: '/me/downloads', name: 'my-downloads', component: MyDownloadsView },
+      { path: '/resources/:resourceId', name: 'resource-detail', component: { template: '<div />' } },
+      { path: '/login', name: 'login', component: { template: '<div />' } },
+    ] })
+    await router.push('/me/downloads')
+    const wrapper = mount(MyDownloadsView, { global: { plugins: [ElementPlus, router] } })
+    await flushPromises()
+    await wrapper.get('[data-test="redownload-20001"]').trigger('click')
+    await flushPromises()
+    vi.mocked(getMyDownloadRecords).mockResolvedValue({ records: [], pageNo: 1, pageSize: 10, total: 0, pages: 0 })
+    session.setSession('other', { userId: 22, username: 'other', nickname: '另一账号', email: null, role: 1, status: 1 })
+    await flushPromises()
+    reply({ blob: new Blob(['team file']), fileName: 'team.txt', contentType: 'text/plain' })
+    await flushPromises()
+    expect(oldSignal?.aborted).toBe(true)
+    expect(saveDownloadBlob).not.toHaveBeenCalled()
+    expect(wrapper.text()).not.toContain('数据结构期末复习提纲')
+    wrapper.unmount()
   })
 })

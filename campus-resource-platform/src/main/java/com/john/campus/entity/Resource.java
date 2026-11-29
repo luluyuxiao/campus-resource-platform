@@ -1,5 +1,6 @@
 package com.john.campus.entity;
 
+import com.john.campus.enums.ResourceVisibility;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import lombok.Getter;
@@ -95,6 +96,9 @@ public class Resource extends BaseEntity {
      */
     private Integer status;
     private long revision;
+    private ResourceVisibility visibility = ResourceVisibility.PUBLIC;
+    private Long teamId;
+    private String downloadName;
     /**
      * 最近一次审核拒绝原因，仅在拒绝状态或历史展示中使用。
      */
@@ -166,7 +170,11 @@ public class Resource extends BaseEntity {
     /**
      * 是否对公众可见，当前只有审核通过资料能进入公开详情和搜索结果。
      */
+    public boolean isPublicScope() {
+        return visibility == ResourceVisibility.PUBLIC;
+    }
+
     public boolean isVisibleToPublic() {
-        return isApproved();
+        return isPublicScope() && isApproved();
     }
 }

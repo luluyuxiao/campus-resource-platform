@@ -18,6 +18,8 @@ import com.john.campus.service.DownloadService;
 import com.john.campus.service.FileAvailabilityService;
 import com.john.campus.service.FileStorageService;
 import com.john.campus.service.RankingService;
+import com.john.campus.service.ResourceFileNames;
+import com.john.campus.service.SpaceAccess;
 import com.john.campus.vo.DownloadTicketVO;
 import com.john.campus.vo.MyDownloadRecordVO;
 import java.time.Duration;
@@ -95,6 +97,7 @@ public class DownloadServiceImpl implements DownloadService {
      * 排行榜只承接下载成功后的派生热度更新，任何 Redis 故障均不能改变下载记录的写入结果。
      */
     private final RankingService rankingService;
+    private final SpaceAccess spaceAccess;
 
     public DownloadServiceImpl(
             DownloadRecordMapper downloadRecordMapper,
@@ -104,7 +107,7 @@ public class DownloadServiceImpl implements DownloadService {
             FileStorageService fileStorageService,
             FileAvailabilityService fileAvailabilityService,
             StringRedisTemplate stringRedisTemplate,
-            RankingService rankingService) {
+            RankingService rankingService, SpaceAccess spaceAccess) {
         this.downloadRecordMapper = downloadRecordMapper;
         this.resourceMapper = resourceMapper;
         this.fileInfoMapper = fileInfoMapper;
@@ -113,6 +116,7 @@ public class DownloadServiceImpl implements DownloadService {
         this.fileAvailabilityService = fileAvailabilityService;
         this.stringRedisTemplate = stringRedisTemplate;
         this.rankingService = rankingService;
+        this.spaceAccess = spaceAccess;
     }
 
     /**
@@ -138,6 +142,7 @@ public class DownloadServiceImpl implements DownloadService {
         if (resource == null) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "资料不存在");
         }
+        spaceAccess.requireResourceScope(resource, userId);
         if (!resource.isApproved()) {
             throw new BusinessException(ErrorCode.RESOURCE_STATUS_INVALID, "资料未审核通过或已下架，不可下载");
         }
@@ -167,7 +172,7 @@ public class DownloadServiceImpl implements DownloadService {
 
         // 去重判断：去重 Key 命中期内不重复计入下载量，但允许下载本身。
         boolean counted = tryCountDownload(userId, resourceId);
-        if (counted) {
+        if (counted && resource.isPublicScope()) {
             // 只在确认本次创建去重标记并写入增量后记录热度。
             recordDownloadHeatSafely(resourceId);
         }
@@ -217,8 +222,7 @@ public class DownloadServiceImpl implements DownloadService {
                 .filter(Objects::nonNull)
                 .distinct()
                 .toList();
-        Map<Long, Resource> resourceMap = resourceIds.isEmpty() ? Map.of() : resourceMapper.selectByIds(resourceIds).stream()
-                .filter(Resource::isVisibleToPublic)
+        Map<Long, Resource> resourceMap = resourceIds.isEmpty() ? Map.of() : resourceMapper.selectReadableByIds(resourceIds, userId).stream()
                 .collect(Collectors.toMap(Resource::getId, r -> r, (existing, replacement) -> existing));
 
         List<MyDownloadRecordVO> voList = records.stream()
@@ -257,6 +261,7 @@ public class DownloadServiceImpl implements DownloadService {
         if (resource == null) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "资料不存在");
         }
+        spaceAccess.requireResourceScope(resource, currentUser.userId());
         if (!resource.isApproved() || !Objects.equals(resource.getFileId(), record.getFileId())) {
             throw new BusinessException(ErrorCode.RESOURCE_STATUS_INVALID, "资料已下架或文件已变更，不能继续下载");
         }
@@ -273,7 +278,7 @@ public class DownloadServiceImpl implements DownloadService {
         FileStorageService.FileResource fileResource = fileStorageService.loadAsResource(fileInfo);
         return new DownloadFileInfo(
                 fileResource.inputStream(),
-                fileInfo.getOriginalName(),
+                ResourceFileNames.downloadName(resource, fileInfo),
                 fileInfo.getMimeType(),
                 fileResource.contentLength());
     }
@@ -367,7 +372,7 @@ public class DownloadServiceImpl implements DownloadService {
                 resource != null ? resource.getTitle() : null,
                 record.getFileId(),
                 record.getDownloadStatus(),
-                record.getCreatedAt());
+                record.getCreatedAt(), resource == null ? null : resource.getVisibility());
     }
 
     private int resolvePageNo(PageQuery pageQuery) {

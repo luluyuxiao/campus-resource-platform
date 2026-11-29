@@ -16,11 +16,11 @@ export function getMyResources(params: MyResourceQuery): Promise<PageResult<MyRe
 }
 
 /** 查询当前登录用户的收藏资料；不扩展收藏夹或分组等后端未提供的参数。 */
-export function getMyFavorites(params: FavoriteListQuery): Promise<PageResult<FavoriteResourceItem>> {
-  return request.get<PageResult<FavoriteResourceItem>>('/users/me/favorites', { params })
+export function getMyFavorites(params: FavoriteListQuery, signal?: AbortSignal): Promise<PageResult<FavoriteResourceItem>> {
+  return request.get<PageResult<FavoriteResourceItem>>('/users/me/favorites', { params, signal })
 }
 
 /** 查询当前登录用户的下载记录；不暴露后端审计字段。 */
-export function getMyDownloadRecords(params: DownloadRecordListQuery): Promise<PageResult<DownloadRecordItem>> {
-  return request.get<PageResult<DownloadRecordItem>>('/users/me/download-records', { params })
+export function getMyDownloadRecords(params: DownloadRecordListQuery, signal?: AbortSignal): Promise<PageResult<DownloadRecordItem>> {
+  return request.get<PageResult<DownloadRecordItem>>('/users/me/download-records', { params, signal })
 }

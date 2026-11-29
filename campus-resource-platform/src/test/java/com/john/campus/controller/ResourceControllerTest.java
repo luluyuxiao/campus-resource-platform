@@ -21,6 +21,7 @@ import com.john.campus.common.PageResult;
 import com.john.campus.config.WebMvcConfig;
 import com.john.campus.dto.PageQuery;
 import com.john.campus.dto.ResourceCreateDTO;
+import com.john.campus.enums.ResourceVisibility;
 import com.john.campus.exception.BusinessException;
 import com.john.campus.exception.GlobalExceptionHandler;
 import com.john.campus.interceptor.JwtAuthenticationInterceptor;
@@ -189,7 +190,8 @@ class ResourceControllerTest {
     @Test
     void listMyResourcesShouldBindStatusAndPageQuery() throws Exception {
         PageResult<MyResourceVO> pageResult = PageResult.of(
-                List.of(new MyResourceVO(300L, "Java 课件", "Java 程序设计", 0, null, null, LocalDateTime.now(), 0L)),
+                List.of(new MyResourceVO(300L, "Java 课件", "Java 程序设计", 0, null, null, LocalDateTime.now(), 0L,
+                        ResourceVisibility.PUBLIC, null)),
                 2,
                 5,
                 6

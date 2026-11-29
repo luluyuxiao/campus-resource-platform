@@ -66,6 +66,8 @@ class DownloadServiceImplTest {
     @Mock
     private RankingService rankingService;
     @Mock
+    private SpaceAccess spaceAccess;
+    @Mock
     private ValueOperations<String, String> valueOperations;
 
     private DownloadService downloadService;
@@ -80,7 +82,7 @@ class DownloadServiceImplTest {
                 fileStorageService,
                 fileAvailabilityService,
                 stringRedisTemplate,
-                rankingService);
+                rankingService, spaceAccess);
         UserContextHolder.set(new LoginUser(10001L, 1, "download-heat-test-jti"));
         lenient().when(resourceMapper.selectById(100L)).thenReturn(approvedResource());
         lenient().when(fileInfoMapper.selectNormalById(200L)).thenReturn(normalFile());

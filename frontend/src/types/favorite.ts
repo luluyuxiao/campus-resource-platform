@@ -1,3 +1,5 @@
+import type { ResourceVisibility } from './resource'
+
 /** 收藏或取消收藏后由后端返回的最新关系与计数。 */
 export interface FavoriteActionResult {
   resourceId: number
@@ -17,6 +19,7 @@ export interface FavoriteStatus {
 /** “我的收藏”列表 records 内由接口文档明确的字段。 */
 export interface FavoriteResourceItem {
   resourceId: number
+  visibility?: ResourceVisibility | null
   title: string
   courseName: string
   downloadCount: number

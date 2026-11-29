@@ -1,5 +1,6 @@
 package com.john.campus.vo;
 
+import com.john.campus.enums.ResourceVisibility;
 import java.time.LocalDateTime;
 
 /**
@@ -18,5 +19,5 @@ public record MyDownloadRecordVO(
         String title,
         Long fileId,
         Integer downloadStatus,
-        LocalDateTime createdAt) {
+        LocalDateTime createdAt, ResourceVisibility visibility) {
 }

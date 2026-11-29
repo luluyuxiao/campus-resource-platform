@@ -1,5 +1,6 @@
 package com.john.campus.dto;
 
+import com.john.campus.enums.ResourceVisibility;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -15,6 +16,14 @@ import lombok.Setter;
 @Getter
 @Setter
 public class ResourceCreateDTO {
+
+    private ResourceVisibility visibility;
+
+    @Positive
+    private Long teamId;
+
+    @Size(max = 255)
+    private String fileName;
 
     /**
      * 已上传成功的文件 ID，资料模块只引用文件，不直接接收 MultipartFile。

@@ -316,7 +316,7 @@ public class UploadSessionService {
     }
 
     private FileUploadVO completed(Session session) {
-        return uploads.getCompletedChunked(session.fileId(), session.ownerId(), session.secondUpload());
+        return uploads.getCompletedChunked(session.fileId(), session.ownerId(), session.secondUpload(), session.fileName());
     }
 
     private UploadView view(Session session) {

@@ -8,9 +8,10 @@ if [[ -z "${application_user}" || "${application_user,,}" == "root" || ! "${appl
     exit 1
 fi
 
-# 应用没有物理 DELETE 语句，仅授予现有 Mapper 需要的读、新增和更新权限。
+# 数据库范围仅授予读、新增与更新。退队和撤回邀请使用成员表的单表删除权限。
 MYSQL_PWD="${MYSQL_ROOT_PASSWORD}" mysql --protocol=socket -uroot <<SQL
 REVOKE ALL PRIVILEGES, GRANT OPTION FROM '${application_user}'@'%';
 GRANT SELECT, INSERT, UPDATE ON \`campus_resource_platform\`.* TO '${application_user}'@'%';
+GRANT DELETE ON \`campus_resource_platform\`.\`team_space_member\` TO '${application_user}'@'%';
 FLUSH PRIVILEGES;
 SQL

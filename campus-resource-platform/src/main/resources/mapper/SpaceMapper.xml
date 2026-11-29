@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.john.campus.mapper.SpaceMapper">
+    <insert id="insertTeam" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO team_space (name) VALUES (#{name})
+    </insert>
+    <select id="selectTeam" resultType="com.john.campus.entity.TeamSpace">
+        SELECT id, name FROM team_space WHERE id = #{id}
+    </select>
+    <select id="lockTeam" resultType="long">
+        SELECT id FROM team_space WHERE id = #{id} FOR UPDATE
+    </select>
+    <select id="isEnabled" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM `user` WHERE id = #{userId} AND status = 1)
+    </select>
+    <select id="selectEnabledUserId" resultType="long">
+        SELECT id FROM `user` WHERE username = #{username} AND status = 1
+    </select>
+    <select id="selectUserTeams" resultType="com.john.campus.mapper.SpaceMapper$TeamSummary">
+        SELECT t.id, t.name, m.role, m.accepted
+        FROM team_space_member m JOIN team_space t ON t.id = m.team_id
+        WHERE m.user_id = #{userId}
+        ORDER BY t.id DESC
+    </select>
+    <sql id="MembershipColumns">m.user_id, u.username, m.role, m.accepted</sql>
+    <select id="selectMembers" resultType="com.john.campus.mapper.SpaceMapper$Membership">
+        SELECT <include refid="MembershipColumns"/>
+        FROM team_space_member m JOIN `user` u ON u.id = m.user_id
+        WHERE m.team_id = #{teamId}
+        <if test="!includeInvited">AND m.accepted = TRUE</if>
+        ORDER BY m.accepted DESC, FIELD(m.role, 'OWNER', 'ADMIN', 'MEMBER'), m.created_at, m.user_id
+    </select>
+    <select id="selectMembership" resultType="com.john.campus.mapper.SpaceMapper$Membership">
+        SELECT <include refid="MembershipColumns"/>
+        FROM team_space_member m JOIN `user` u ON u.id = m.user_id
+        WHERE m.team_id = #{teamId} AND m.user_id = #{userId}
+    </select>
+    <select id="selectActiveRole" resultType="com.john.campus.enums.SpaceRole">
+        SELECT m.role FROM team_space_member m JOIN `user` u ON u.id = m.user_id
+        WHERE m.team_id = #{teamId} AND m.user_id = #{userId} AND m.accepted = TRUE AND u.status = 1
+    </select>
+    <insert id="insertMembership">
+        INSERT INTO team_space_member (team_id, user_id, role, accepted)
+        VALUES (#{teamId}, #{userId}, #{role}, #{accepted})
+    </insert>
+    <update id="acceptInvitation">
+        UPDATE team_space_member SET accepted = TRUE
+        WHERE team_id = #{teamId} AND user_id = #{userId} AND accepted = FALSE
+    </update>
+    <update id="updateRole">
+        UPDATE team_space_member SET role = #{role}
+        WHERE team_id = #{teamId} AND user_id = #{userId} AND accepted = TRUE
+    </update>
+    <delete id="deleteMembership">
+        DELETE FROM team_space_member WHERE team_id = #{teamId} AND user_id = #{userId} AND role != 'OWNER'
+    </delete>
+</mapper>

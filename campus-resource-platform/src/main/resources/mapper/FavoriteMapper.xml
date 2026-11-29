@@ -63,6 +63,15 @@
         FROM `favorite`
         WHERE user_id = #{userId}
           AND status = 1
+        AND NOT EXISTS (
+            SELECT 1 FROM `resource` AS r
+            WHERE r.id = `favorite`.resource_id AND r.visibility != 'PUBLIC'
+            AND (r.status != 1 OR NOT (
+                <include refid="com.john.campus.mapper.ResourceMapper.ReadableProtectedScope">
+                    <property name="r" value="r"/>
+                </include>
+            ))
+        )
         ORDER BY created_at DESC, id DESC
         LIMIT #{offset}, #{pageSize}
     </select>
@@ -73,6 +82,15 @@
         FROM `favorite`
         WHERE user_id = #{userId}
           AND status = 1
+        AND NOT EXISTS (
+            SELECT 1 FROM `resource` AS r
+            WHERE r.id = `favorite`.resource_id AND r.visibility != 'PUBLIC'
+            AND (r.status != 1 OR NOT (
+                <include refid="com.john.campus.mapper.ResourceMapper.ReadableProtectedScope">
+                    <property name="r" value="r"/>
+                </include>
+            ))
+        )
     </select>
 
 </mapper>

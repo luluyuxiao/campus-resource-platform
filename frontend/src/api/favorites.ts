@@ -7,8 +7,8 @@ export function addFavorite(resourceId: number): Promise<FavoriteActionResult> {
 }
 
 /** 取消已有收藏关系；不存在的关系由后端以业务错误明确返回。 */
-export function removeFavorite(resourceId: number): Promise<FavoriteActionResult> {
-  return request.delete<FavoriteActionResult>(`/resources/${resourceId}/favorites`)
+export function removeFavorite(resourceId: number, signal?: AbortSignal): Promise<FavoriteActionResult> {
+  return request.delete<FavoriteActionResult>(`/resources/${resourceId}/favorites`, { signal })
 }
 
 /** 查询当前用户是否已收藏指定资料，详情页不依赖存在歧义的 favorited 字段。 */

@@ -1,6 +1,7 @@
 package com.john.campus.mapper;
 
 import com.john.campus.entity.Resource;
+import com.john.campus.enums.ResourceVisibility;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -34,6 +35,8 @@ public interface ResourceMapper {
      * 按资料 ID 批量查询记录，供收藏等列表接口补齐展示字段，调用方负责处理空集合。
      */
     List<Resource> selectByIds(@Param("ids") List<Long> ids);
+
+    List<Resource> selectReadableByIds(@Param("ids") List<Long> ids, @Param("userId") long userId);
 
     /**
      * 从排行榜候选资料中批量查询仍审核通过的记录，可按分类进一步过滤。
@@ -80,6 +83,16 @@ public interface ResourceMapper {
      * 统计同一用户、同一文件下仍处于待审核或已通过状态的资料，用于防重复提交。
      */
     long countActiveByUploaderAndFileId(@Param("uploaderId") Long uploaderId, @Param("fileId") Long fileId);
+
+    long countActiveInSpace(@Param("uploaderId") Long uploaderId, @Param("fileId") Long fileId,
+                            @Param("visibility") ResourceVisibility visibility, @Param("scopeKey") long scopeKey);
+
+    List<Resource> selectSpaceResources(@Param("userId") long userId, @Param("teamId") Long teamId,
+                                        @Param("pattern") String pattern, @Param("offset") int offset,
+                                        @Param("pageSize") int pageSize);
+
+    long countSpaceResources(@Param("userId") long userId, @Param("teamId") Long teamId,
+                             @Param("pattern") String pattern);
 
     /**
      * 搜索公开资料列表，固定只返回 APPROVED 状态并支持搜索模块首版筛选条件。

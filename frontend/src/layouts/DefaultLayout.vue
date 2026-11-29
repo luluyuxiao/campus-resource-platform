@@ -21,6 +21,7 @@ const isAdmin = computed(() => session.currentUser.value?.role === 2)
       <nav class="default-layout__navigation" aria-label="主导航">
         <RouterLink class="header-link" to="/search">资料搜索</RouterLink>
         <template v-if="isLoggedIn">
+          <RouterLink class="header-link" to="/spaces">我的空间</RouterLink>
           <RouterLink class="header-link" to="/upload">上传资料</RouterLink>
           <RouterLink class="header-link" to="/me/uploads">我的上传</RouterLink>
           <RouterLink class="header-link" to="/me/favorites">我的收藏</RouterLink>

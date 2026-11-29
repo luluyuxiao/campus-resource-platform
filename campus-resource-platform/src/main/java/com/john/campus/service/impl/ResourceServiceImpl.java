@@ -9,7 +9,10 @@ import com.john.campus.dto.ResourceUpdateDTO;
 import com.john.campus.entity.Category;
 import com.john.campus.entity.FileInfo;
 import com.john.campus.entity.Resource;
+import com.john.campus.enums.ResourceVisibility;
 import com.john.campus.exception.BusinessException;
+import com.john.campus.service.SpaceAccess;
+import com.john.campus.service.ResourceFileNames;
 import com.john.campus.mapper.CategoryMapper;
 import com.john.campus.mapper.FileInfoMapper;
 import com.john.campus.mapper.ResourceMapper;
@@ -34,6 +37,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -89,6 +93,7 @@ public class ResourceServiceImpl implements ResourceService {
      */
     private final ResourceDetailCacheService resourceDetailCacheService;
     private final RankingService rankingService;
+    private final SpaceAccess spaceAccess;
 
     @Autowired
     public ResourceServiceImpl(
@@ -97,13 +102,14 @@ public class ResourceServiceImpl implements ResourceService {
             CategoryMapper categoryMapper,
             UserFileAuthorizationMapper userFileAuthorizationMapper,
             ObjectProvider<ResourceDetailCacheService> resourceDetailCacheServiceProvider,
-            ObjectProvider<RankingService> rankingServiceProvider) {
+            ObjectProvider<RankingService> rankingServiceProvider, SpaceAccess spaceAccess) {
         this.resourceMapper = resourceMapper;
         this.fileInfoMapper = fileInfoMapper;
         this.categoryMapper = categoryMapper;
         this.userFileAuthorizationMapper = userFileAuthorizationMapper;
         this.resourceDetailCacheService = resourceDetailCacheServiceProvider.getIfAvailable();
         this.rankingService = rankingServiceProvider.getIfAvailable();
+        this.spaceAccess = spaceAccess;
     }
 
     /**
@@ -114,12 +120,25 @@ public class ResourceServiceImpl implements ResourceService {
     public ResourceCreateVO create(ResourceCreateDTO dto) {
         validateCreateDTO(dto);
         Long uploaderId = UserContextHolder.getRequiredUserId();
+        ResourceVisibility scope = dto.getVisibility() == null ? ResourceVisibility.PUBLIC : dto.getVisibility();
+        Long teamId = dto.getTeamId();
+        if ((scope == ResourceVisibility.TEAM) != (teamId != null) || (teamId != null && teamId <= 0)) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "资料范围与团队不匹配");
+        }
+        if (teamId != null) {
+            spaceAccess.lockTeam(teamId);
+            spaceAccess.requireMember(teamId, uploaderId);
+        } else if (scope == ResourceVisibility.PRIVATE) {
+            spaceAccess.requireEnabled(uploaderId);
+        }
         validateReferences(dto, uploaderId);
 
-        long duplicateCount = resourceMapper.countActiveByUploaderAndFileId(uploaderId, dto.getFileId());
+        long duplicateCount = scope == ResourceVisibility.PUBLIC
+                ? resourceMapper.countActiveByUploaderAndFileId(uploaderId, dto.getFileId())
+                : resourceMapper.countActiveInSpace(uploaderId, dto.getFileId(), scope, teamId == null ? 0 : teamId);
         if (duplicateCount > 0) throw duplicateResource();
 
-        Resource resource = buildPendingResource(dto, uploaderId);
+        Resource resource = buildResource(dto, uploaderId, scope, teamId);
         try {
             resourceMapper.insert(resource);
         } catch (DuplicateKeyException ex) {
@@ -150,22 +169,29 @@ public class ResourceServiceImpl implements ResourceService {
 
     @Override
     public MyResourceEditVO getMyResourceForEdit(Long resourceId) {
-        Resource current = requireOwnedResource(resourceId);
+        Resource current = requireOwnedResource(resourceId, false);
         requireEditable(current);
         return toEditVO(current);
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public MyResourceEditVO updateMyResource(Long resourceId, ResourceUpdateDTO dto) {
-        Resource current = requireOwnedResource(resourceId);
+        Resource current = requireOwnedResource(resourceId, true);
         requireEditable(current);
         validateCreateDTO(dto);
         requireRevision(current, dto.getRevision());
         validateReferences(dto, current.getUploaderId());
 
-        Resource replacement = buildPendingResource(dto, current.getUploaderId());
+        if ((dto.getVisibility() != null && dto.getVisibility() != current.getVisibility())
+                || (dto.getTeamId() != null && !dto.getTeamId().equals(current.getTeamId()))) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "不能修改资料的可见范围");
+        }
+        Resource replacement = buildResource(dto, current.getUploaderId(), current.getVisibility(), current.getTeamId());
         replacement.setId(resourceId);
+        if (dto.getFileName() == null && Objects.equals(current.getFileId(), dto.getFileId())) {
+            replacement.setDownloadName(current.getDownloadName());
+        }
         try {
             if (resourceMapper.replaceOwnedResource(replacement, current.getRevision()) != 1) {
                 throw staleResource();
@@ -174,15 +200,15 @@ public class ResourceServiceImpl implements ResourceService {
             throw duplicateResource();
         }
         replacement.setRevision(current.getRevision() + 1);
-        if (searchIndexJobs != null) searchIndexJobs.enqueue(resourceId, replacement.getRevision());
-        if (current.isApproved()) retirePublicResourceAfterCommit(resourceId, false);
+        if (current.isPublicScope() && searchIndexJobs != null) searchIndexJobs.enqueue(resourceId, replacement.getRevision());
+        if (current.isVisibleToPublic()) retirePublicResourceAfterCommit(resourceId, false);
         return toEditVO(replacement);
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public void deleteMyResource(Long resourceId, Long revision) {
-        Resource current = requireOwnedResource(resourceId);
+        Resource current = requireOwnedResource(resourceId, true);
         if (revision == null || revision < 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "资料版本不合法");
         }
@@ -193,17 +219,21 @@ public class ResourceServiceImpl implements ResourceService {
             if (latest != null && Integer.valueOf(Resource.STATUS_DELETED).equals(latest.getStatus())) return;
             throw staleResource();
         }
-        if (searchIndexJobs != null) searchIndexJobs.enqueue(resourceId, revision + 1);
-        retirePublicResourceAfterCommit(resourceId, true);
+        if (current.isPublicScope()) {
+            if (searchIndexJobs != null) searchIndexJobs.enqueue(resourceId, revision + 1);
+            retirePublicResourceAfterCommit(resourceId, true);
+        }
     }
 
-    private Resource requireOwnedResource(Long resourceId) {
+    private Resource requireOwnedResource(Long resourceId, boolean lockTeam) {
         Long uploaderId = UserContextHolder.getRequiredUserId();
         validateResourceId(resourceId);
         Resource resource = resourceMapper.selectById(resourceId);
         if (resource == null || !Objects.equals(uploaderId, resource.getUploaderId())) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "资料不存在");
         }
+        if (lockTeam && resource.getTeamId() != null) spaceAccess.lockTeam(resource.getTeamId());
+        spaceAccess.requireResourceScope(resource, uploaderId);
         return resource;
     }
 
@@ -274,13 +304,17 @@ public class ResourceServiceImpl implements ResourceService {
      */
     private ResourceDetailVO loadPublicDetailFromDatabase(Long resourceId) {
         Resource resource = requirePublic(resourceMapper.selectById(resourceId));
+        return loadDetail(resource);
+    }
+
+    private ResourceDetailVO loadDetail(Resource resource) {
         Category category = categoryMapper.selectEnabledById(resource.getCategoryId());
         String categoryName = category == null ? null : category.getCategoryName();
         return toDetailVO(resource, categoryName);
     }
 
     private Resource requirePublic(Resource resource) {
-        if (resource == null) {
+        if (resource == null || !resource.isPublicScope()) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "资料不存在");
         }
         if (!resource.isVisibleToPublic()) {
@@ -289,6 +323,34 @@ public class ResourceServiceImpl implements ResourceService {
         }
 
         return resource;
+    }
+
+    @Override
+    public ResourceDetailVO getSpaceDetail(Long resourceId) {
+        validateResourceId(resourceId);
+        long userId = UserContextHolder.getRequiredUserId();
+        Resource resource = resourceMapper.selectById(resourceId);
+        if (resource == null || resource.isPublicScope() || !resource.isApproved()) {
+            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "资料不存在");
+        }
+        spaceAccess.requireResourceScope(resource, userId);
+        return loadDetail(resource);
+    }
+
+    @Override
+    public PageResult<MyResourceVO> listSpaceResources(Long teamId, String keyword, PageQuery pageQuery) {
+        long userId = UserContextHolder.getRequiredUserId();
+        if (teamId == null) spaceAccess.requireEnabled(userId);
+        else spaceAccess.requireMember(teamId, userId);
+        int pageNo = resolvePageNo(pageQuery);
+        int pageSize = resolvePageSize(pageQuery);
+        long offset = (long) (pageNo - 1) * pageSize;
+        if (offset > Integer.MAX_VALUE) throw new BusinessException(ErrorCode.PARAM_ERROR, "页码超出范围");
+        String pattern = StringUtils.hasText(keyword) ? "%" + keyword.strip()
+                .replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%" : null;
+        List<MyResourceVO> records = resourceMapper.selectSpaceResources(userId, teamId, pattern, (int) offset, pageSize)
+                .stream().map(this::toMyResourceVO).toList();
+        return PageResult.of(records, pageNo, pageSize, resourceMapper.countSpaceResources(userId, teamId, pattern));
     }
 
     /**
@@ -401,7 +463,7 @@ public class ResourceServiceImpl implements ResourceService {
     /**
      * 构造待审核资料实体，所有服务端控制字段都在后端设置，不信任前端传参。
      */
-    private Resource buildPendingResource(ResourceCreateDTO dto, Long uploaderId) {
+    private Resource buildResource(ResourceCreateDTO dto, Long uploaderId, ResourceVisibility visibility, Long teamId) {
         Resource resource = new Resource();
         resource.setTitle(dto.getTitle().trim());
         resource.setDescription(trimToNull(dto.getDescription()));
@@ -410,8 +472,11 @@ public class ResourceServiceImpl implements ResourceService {
         resource.setResourceType(dto.getResourceType());
         resource.setTags(normalizeTags(dto.getTags()));
         resource.setFileId(dto.getFileId());
+        resource.setDownloadName(ResourceFileNames.sanitize(dto.getFileName()));
         resource.setUploaderId(uploaderId);
-        resource.setStatus(Resource.STATUS_PENDING_REVIEW);
+        resource.setVisibility(visibility);
+        resource.setTeamId(teamId);
+        resource.setStatus(resource.isPublicScope() ? Resource.STATUS_PENDING_REVIEW : Resource.STATUS_APPROVED);
         resource.setViewCount(0L);
         resource.setDownloadCount(0L);
         resource.setFavoriteCount(0L);
@@ -481,8 +546,8 @@ public class ResourceServiceImpl implements ResourceService {
                 resource.getId(),
                 resource.getFileId(),
                 resource.getStatus(),
-                STATUS_NAME_PENDING_REVIEW,
-                CREATE_SUCCESS_MESSAGE
+                resource.isPublicScope() ? STATUS_NAME_PENDING_REVIEW : "AVAILABLE",
+                resource.isPublicScope() ? CREATE_SUCCESS_MESSAGE : "资料已保存到空间"
         );
     }
 
@@ -521,13 +586,13 @@ public class ResourceServiceImpl implements ResourceService {
                 resource.getRejectReason(),
                 resource.getOfflineReason(),
                 resource.getCreatedAt(),
-                resource.getRevision()
+                resource.getRevision(), resource.getVisibility(), resource.getTeamId()
         );
     }
 
     private MyResourceEditVO toEditVO(Resource resource) {
         return new MyResourceEditVO(resource.getId(), resource.getRevision(), resource.getTitle(),
                 resource.getDescription(), resource.getFileId(), resource.getCategoryId(), resource.getCourseName(),
-                resource.getResourceType(), splitTags(resource.getTags()), resource.getStatus());
+                resource.getResourceType(), splitTags(resource.getTags()), resource.getStatus(), resource.getVisibility(), resource.getTeamId());
     }
 }

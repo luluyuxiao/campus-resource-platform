@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 
 import com.john.campus.entity.FileInfo;
 import com.john.campus.entity.Resource;
+import com.john.campus.enums.ResourceVisibility;
 import com.john.campus.mapper.FileInfoMapper;
 import com.john.campus.mapper.ResourceMapper;
 import com.john.campus.mapper.SearchIndexMapper;
@@ -18,6 +19,7 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InOrder;
 import org.springframework.beans.factory.ObjectProvider;
@@ -130,6 +132,19 @@ class SearchIndexJobsTest {
         InOrder order = inOrder(index, jobs);
         order.verify(index).write(resource, false, "");
         order.verify(jobs).complete(13, 7, GENERATION, CURRENT_ATTEMPT);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ResourceVisibility.class, names = {"PRIVATE", "TEAM"})
+    void shouldNeverExtractOrPublishApprovedNonPublicResources(ResourceVisibility visibility) {
+        Resource resource = resource(6, Resource.STATUS_APPROVED);
+        resource.setVisibility(visibility);
+        when(jobs.find(13L)).thenReturn(new Job(13, 6, null, 1, CURRENT_ATTEMPT));
+        when(resources.selectById(13L)).thenReturn(resource);
+
+        consumer.consume(13, 6, CURRENT_ATTEMPT);
+
+        verifyNoInteractions(files, extractor, index);
     }
 
     @Test

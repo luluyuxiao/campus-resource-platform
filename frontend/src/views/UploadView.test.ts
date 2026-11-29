@@ -83,6 +83,7 @@ describe('UploadView', () => {
 
     expect(createResource).toHaveBeenCalledWith({
       fileId: 30001,
+      fileName: 'hello.txt',
       title: '数据结构笔记',
       description: '重点复习内容',
       categoryId: 10,
@@ -141,5 +142,37 @@ describe('UploadView', () => {
 
     expect(uploadFile).toHaveBeenCalledTimes(2)
     expect(updateMyResource).toHaveBeenCalledWith(20001, expect.objectContaining({ revision: 3, fileId: 30002 }))
+  })
+
+  it('从个人空间上传时明确提交 PRIVATE 并显示空间成功结果', async () => {
+    createResource.mockResolvedValue({ resourceId: 42, fileId: 30001, status: 1, statusName: 'AVAILABLE', message: '资料已保存到空间' })
+    const wrapper = mount(UploadView, {
+      props: { requestedVisibility: 'PRIVATE' },
+      global: {
+        plugins: [ElementPlus],
+        stubs: { ElSelect: selectStub, ElOption: optionStub, RouterLink: true },
+      },
+    })
+    const input = wrapper.get('[data-test="file-input"]')
+    Object.defineProperty(input.element, 'files', { value: [new File(['private'], '个人文件.txt')] })
+    await input.trigger('change')
+    await flushPromises()
+    await wrapper.get('[data-test="metadata-title"]').setValue('个人文件')
+    await wrapper.get('[data-test="metadata-course"]').setValue('私人笔记')
+    const [category, type] = wrapper.findAllComponents(selectStub)
+    category!.vm.$emit('update:modelValue', 10)
+    type!.vm.$emit('update:modelValue', 2)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(createResource).toHaveBeenCalledWith(expect.objectContaining({ visibility: 'PRIVATE', fileName: '个人文件.txt' }))
+    expect(wrapper.text()).toContain('资料已保存到空间')
+    wrapper.unmount()
+  })
+
+  it('缺失团队标识的旧上传链接保持禁用', () => {
+    const wrapper = mount(UploadView, { props: { requestedVisibility: 'TEAM' }, global: { plugins: [ElementPlus] } })
+    expect((wrapper.get('[data-test="file-input"]').element as HTMLInputElement).disabled).toBe(true)
+    expect(wrapper.text()).toContain('上传空间无效')
+    wrapper.unmount()
   })
 })

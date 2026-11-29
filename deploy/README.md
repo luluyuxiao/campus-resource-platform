@@ -70,7 +70,7 @@ openssl rand -base64 48
 
 ## 3. MySQL 最小权限
 
-全新空数据卷首次启动时，MySQL 官方入口依次执行 `sql/init.sql` 和 `deploy/mysql/002-application-grants.sh`。授权脚本撤销默认权限，仅向应用账号授予目标库的 `SELECT`、`INSERT`、`UPDATE`。
+全新空数据卷首次启动时，MySQL 官方入口依次执行 `sql/init.sql` 和 `deploy/mysql/002-application-grants.sh`。授权脚本撤销默认权限，向应用账号授予目标库的 `SELECT`、`INSERT`、`UPDATE`，并单独授予团队成员关系表的 `DELETE`。
 
 初始化脚本不会在旧数据卷上重跑。升级旧库时先用管理员账号核对：
 
@@ -78,6 +78,8 @@ openssl rand -base64 48
 SHOW GRANTS FOR 'campus_app'@'%';
 REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'campus_app'@'%';
 GRANT SELECT, INSERT, UPDATE ON campus_resource_platform.* TO 'campus_app'@'%';
+-- 应用空间迁移后执行。
+GRANT DELETE ON campus_resource_platform.team_space_member TO 'campus_app'@'%';
 ```
 
 把 `campus_app` 替换为实际应用账号；不要把管理员账号交给后端。结构迁移仍由管理员账号在维护窗口执行。

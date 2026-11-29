@@ -57,6 +57,7 @@ public class JwtAuthenticationInterceptor implements HandlerInterceptor {
             return true;
         }
 
+        response.setHeader("Cache-Control", "private, no-store");
         String authorization = request.getHeader(AUTHORIZATION_HEADER);
         if (!StringUtils.hasText(authorization) || !authorization.startsWith(BEARER_PREFIX)) {
             throw new BusinessException(ErrorCode.UNAUTHORIZED);

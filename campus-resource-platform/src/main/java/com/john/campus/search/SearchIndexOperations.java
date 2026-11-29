@@ -39,7 +39,7 @@ public class SearchIndexOperations {
         if (!enabled) return false;
         // 生命周期修改也是先锁资料、再写索引任务。资料新版本不能被旧页面补偿。
         Resource resource = resources.selectByIdForUpdate(resourceId);
-        return resource != null && Objects.equals(resource.getRevision(), revision)
+        return resource != null && resource.isPublicScope() && Objects.equals(resource.getRevision(), revision)
                 && jobs.expedite(resourceId, revision, token, actor) == 1;
     }
 }

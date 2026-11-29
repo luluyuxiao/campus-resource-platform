@@ -18,6 +18,18 @@ CREATE TABLE category (
   PRIMARY KEY (id)
 );
 
+CREATE TABLE IF NOT EXISTS `user` (
+  id BIGINT NOT NULL PRIMARY KEY,
+  status TINYINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS team_space_member (
+  team_id BIGINT NOT NULL,
+  user_id BIGINT NOT NULL,
+  accepted BOOLEAN NOT NULL,
+  PRIMARY KEY (team_id, user_id)
+);
+
 CREATE TABLE file_info (
   id BIGINT NOT NULL AUTO_INCREMENT,
   file_md5 CHAR(32) NOT NULL,
@@ -51,6 +63,7 @@ CREATE TABLE user_file_authorization (
 CREATE TABLE `resource` (
   id BIGINT NOT NULL AUTO_INCREMENT,
   title VARCHAR(150) NOT NULL,
+  download_name VARCHAR(255),
   description TEXT,
   category_id BIGINT NOT NULL,
   course_name VARCHAR(100) NOT NULL,
@@ -61,6 +74,9 @@ CREATE TABLE `resource` (
   status TINYINT NOT NULL DEFAULT 0,
   revision BIGINT NOT NULL DEFAULT 0,
   active_duplicate_guard TINYINT GENERATED ALWAYS AS (CASE WHEN status IN (0, 1) THEN 1 ELSE NULL END),
+  visibility VARCHAR(7) NOT NULL DEFAULT 'PUBLIC',
+  team_id BIGINT,
+  scope_key BIGINT GENERATED ALWAYS AS (COALESCE(team_id, 0)),
   reject_reason VARCHAR(500),
   offline_reason VARCHAR(500),
   view_count BIGINT NOT NULL DEFAULT 0,
@@ -72,10 +88,10 @@ CREATE TABLE `resource` (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
-  UNIQUE KEY uk_resource_active_duplicate (uploader_id, file_id, active_duplicate_guard),
+  UNIQUE KEY uk_resource_active_duplicate (uploader_id, file_id, active_duplicate_guard, visibility, scope_key),
   KEY idx_resource_status_created (status, created_at),
-  KEY idx_resource_status_title (status, title),
-  KEY idx_resource_status_course (status, course_name),
+  KEY idx_resource_status_title (visibility, status, title),
+  KEY idx_resource_status_course (visibility, status, course_name),
   KEY idx_resource_uploader_status (uploader_id, status, created_at),
   KEY idx_resource_file (file_id)
 );
