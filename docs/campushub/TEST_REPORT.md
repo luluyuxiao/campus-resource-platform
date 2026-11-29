@@ -89,6 +89,16 @@
 
 记录为端到端和故障验收，吞吐量与延迟暂无独立压测结果。 [配置和回退](OBJECT_STORAGE.md#浏览器分片上传)
 
+## 总榜重建失败反馈
+
+| 验证 | 结果 |
+| --- | --- |
+| 旧版专项红测 | 提交 `3986770` 的 13 项用例中，两项复现手动和定时重建对 Redis 发布异常的误报。 |
+| 新版 `mvn clean verify` | 341 项通过，0 失败、错误或跳过。覆盖旧榜保留、锁释放、定时竞争跳过、定时监控 `FAILED` 以及后台 HTTP 500/业务码 50001。 |
+| 真实 MySQL 与 Redis 故障对照 | 在独立测试库临时改名资料表，实际请求旧版返回 HTTP 200，新版返回 HTTP 500。两版故障时 Redis 旧榜分数仍为 77，恢复表名并重试后都发布分数 23。 |
+
+临时榜由下一次执行清理。若 Redis 已执行替换但响应丢失，客户端只能确认请求失败，运维日志记为完成状态未确认。
+
 ## 详情缓存版本补偿
 
 - 修复前，`ResourceServiceImplCacheTest#reapprovalShouldNeverWriteSnapshotOutsideTheSharedCacheLock` 的红测因 `ResourceServiceImpl.java:258` 在锁外回填而失败。修复后，公开详情的完整查询经缓存服务同一把锁协调。

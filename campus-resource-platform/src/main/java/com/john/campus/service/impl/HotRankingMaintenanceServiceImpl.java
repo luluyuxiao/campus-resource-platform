@@ -33,7 +33,7 @@ public class HotRankingMaintenanceServiceImpl implements HotRankingMaintenanceSe
 
     private static final Logger log = LoggerFactory.getLogger(HotRankingMaintenanceServiceImpl.class);
 
-    /** 固定临时批次名配合维护锁使用；未完成重建不会覆盖线上正式 all 榜。 */
+    /** 固定临时批次名配合维护锁使用；每次执行前删除上次未发布的临时总榜。 */
     private static final String ACTIVE_REBUILD_BATCH_ID = "active";
     /** 首版热度公式中的统计权重，与下载、收藏实时行为权重保持一致。 */
     private static final BigDecimal DOWNLOAD_WEIGHT = BigDecimal.valueOf(5L);
@@ -92,7 +92,7 @@ public class HotRankingMaintenanceServiceImpl implements HotRankingMaintenanceSe
     }
 
     /**
-     * 先构建临时 ZSet，再以 RENAME 一次性替换正式 all 榜。重建失败时旧榜保留，查询不会读到半成品。
+     * 先构建临时 ZSet，再以 RENAME 一次性替换正式 all 榜。查询只会看到一次完整发布的总榜。
      */
     private void rebuildAllHotRankingInternal() {
         String rebuildKey = RedisKeyConstants.resourceHotRankRebuild(ACTIVE_REBUILD_BATCH_ID);
@@ -219,7 +219,8 @@ public class HotRankingMaintenanceServiceImpl implements HotRankingMaintenanceSe
             }
             task.run();
         } catch (RuntimeException ex) {
-            log.warn("{}失败，本轮结束", action, ex);
+            log.warn("{}未能确认完成", action, ex);
+            throw ex;
         } finally {
             releaseLock(lock, action);
         }

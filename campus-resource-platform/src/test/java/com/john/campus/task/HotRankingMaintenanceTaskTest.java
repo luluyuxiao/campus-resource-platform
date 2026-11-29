@@ -1,8 +1,11 @@
 package com.john.campus.task;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 
 import com.john.campus.service.HotRankingMaintenanceService;
@@ -36,5 +39,20 @@ class HotRankingMaintenanceTaskTest {
         verify(taskExecutionMonitor).execute(eq(RankingTaskExecutionMonitor.ALL_RANKING_SNAPSHOT), any(Runnable.class));
         verify(hotRankingMaintenanceService).rebuildAllHotRankingIfMissing();
         verify(hotRankingMaintenanceService).snapshotAllHotScores();
+    }
+
+    @Test
+    void actualRebuildFailureShouldRecordFailedTaskSnapshot() {
+        var failure = new IllegalStateException("模拟 Redis 拒绝 RENAME");
+        doThrow(failure).when(hotRankingMaintenanceService).rebuildAllHotRankingIfMissing();
+        var monitor = new RankingTaskExecutionMonitor();
+        var task = new HotRankingMaintenanceTask(hotRankingMaintenanceService, monitor);
+
+        assertThatThrownBy(task::rebuildAllHotRankingIfMissing).isSameAs(failure);
+
+        TaskExecutionSnapshot snapshot = monitor.getLatestSnapshots().get(RankingTaskExecutionMonitor.ALL_RANKING_REBUILD);
+        assertThat(snapshot.status()).isEqualTo(TaskExecutionStatus.FAILED);
+        assertThat(snapshot.failureType()).isEqualTo("IllegalStateException");
+        assertThat(snapshot.finishedAt()).isNotNull();
     }
 }

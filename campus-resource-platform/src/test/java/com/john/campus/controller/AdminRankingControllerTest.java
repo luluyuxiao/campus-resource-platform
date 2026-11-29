@@ -86,6 +86,17 @@ class AdminRankingControllerTest {
         verify(adminRankingService).rebuildAllHotRanking();
     }
 
+    @Test
+    void failedRebuildShouldReturnServerErrorInsteadOfSuccess() throws Exception {
+        doThrow(new IllegalStateException("模拟 Redis 拒绝 RENAME"))
+                .when(adminRankingService).rebuildAllHotRanking();
+
+        mockMvc.perform(post("/api/v1/admin/rankings/resources/hot/rebuild").with(bearerToken(ADMIN_TOKEN)))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.code").value(ErrorCode.SERVER_ERROR.getCode()))
+                .andExpect(jsonPath("$.message").value(ErrorCode.SERVER_ERROR.getMessage()));
+    }
+
     private JwtClaims claims(Long userId, Integer role, String jti) {
         return new JwtClaims(userId, role, jti, LocalDateTime.now().minusMinutes(1), LocalDateTime.now().plusHours(1));
     }

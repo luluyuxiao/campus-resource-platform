@@ -1,9 +1,16 @@
 package com.john.campus.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anySet;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -14,6 +21,7 @@ import com.john.campus.enums.RankingPeriod;
 import com.john.campus.mapper.ResourceMapper;
 import com.john.campus.service.impl.HotRankingMaintenanceServiceImpl;
 import java.math.BigDecimal;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -141,6 +149,54 @@ class HotRankingMaintenanceServiceImplTest {
 
         verify(writeLock).lock();
         verify(stringRedisTemplate).delete(ALL_KEY);
+    }
+
+    @Test
+    void explicitRebuildShouldPropagateRenameFailureAndPreserveOldRanking() {
+        var failure = new IllegalStateException("模拟 Redis 拒绝 RENAME");
+        Set<ZSetOperations.TypedTuple<String>> oldRanking = Set.of(new DefaultTypedTuple<>("999", 71D));
+        Map<String, Set<ZSetOperations.TypedTuple<String>>> rankings = new HashMap<>();
+        rankings.put(ALL_KEY, oldRanking);
+        when(writeLock.isHeldByCurrentThread()).thenReturn(true);
+        when(resourceMapper.selectApprovedResourcesAfterId(0L, 2))
+                .thenReturn(List.of(approvedResource(101L, 2L, 3L, 4L)));
+        when(stringRedisTemplate.delete(anyString())).thenAnswer(call -> rankings.remove(call.getArgument(0)) != null);
+        when(zSetOperations.add(eq(REBUILD_KEY), anySet())).thenAnswer(call -> {
+            Set<ZSetOperations.TypedTuple<String>> tuples = call.getArgument(1);
+            rankings.put(REBUILD_KEY, Set.copyOf(tuples));
+            return (long) tuples.size();
+        });
+        doThrow(failure).when(stringRedisTemplate).rename(REBUILD_KEY, ALL_KEY);
+
+        Throwable thrown = catchThrowable(hotRankingMaintenanceService::rebuildAllHotRanking);
+
+        assertAll(
+                () -> assertThat(thrown).isSameAs(failure),
+                () -> assertThat(rankings.get(ALL_KEY)).isEqualTo(oldRanking),
+                () -> verify(stringRedisTemplate, never()).delete(ALL_KEY),
+                () -> {
+                    var order = inOrder(writeLock, stringRedisTemplate, zSetOperations);
+                    order.verify(writeLock).lock();
+                    order.verify(stringRedisTemplate).delete(REBUILD_KEY);
+                    order.verify(zSetOperations).add(eq(REBUILD_KEY), anySet());
+                    order.verify(stringRedisTemplate).rename(REBUILD_KEY, ALL_KEY);
+                    order.verify(writeLock).unlock();
+                });
+    }
+
+    @Test
+    void missingRankingRebuildShouldExposeActualRenameFailureToTaskMonitor() {
+        lockAcquired();
+        when(stringRedisTemplate.hasKey(ALL_KEY)).thenReturn(false);
+        when(resourceMapper.selectApprovedResourcesAfterId(0L, 2))
+                .thenReturn(List.of(approvedResource(101L, 2L, 3L, 4L)));
+        var failure = new IllegalStateException("模拟 Redis 拒绝 RENAME");
+        doThrow(failure).when(stringRedisTemplate).rename(REBUILD_KEY, ALL_KEY);
+
+        assertThatThrownBy(hotRankingMaintenanceService::rebuildAllHotRankingIfMissing).isSameAs(failure);
+
+        verify(writeLock).unlock();
+        verify(stringRedisTemplate, never()).delete(ALL_KEY);
     }
 
     private void lockAcquired() {
