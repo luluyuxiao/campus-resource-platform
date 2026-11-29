@@ -47,7 +47,7 @@ describe('PublishedResourcesView', () => {
     await flushPromises()
 
     expect(getCategories).toHaveBeenCalledWith({ parentId: 0 })
-    expect(searchResources).toHaveBeenCalledWith({ sortBy: 'createdAt', order: 'desc', pageNo: 1, pageSize: 10, keyword: undefined, courseName: undefined })
+    expect(searchResources).toHaveBeenCalledWith({ metadataOnly: true, sortBy: 'createdAt', order: 'desc', pageNo: 1, pageSize: 10, keyword: undefined, courseName: undefined })
     expect(wrapper.text()).toContain('数据结构期末复习提纲')
     expect(wrapper.text()).toContain('已通过')
     await wrapper.get('[data-test="published-audit-records-20001"]').trigger('click')

@@ -8,15 +8,22 @@ import com.john.campus.entity.Resource;
 import com.john.campus.enums.RankingPeriod;
 import com.john.campus.exception.BusinessException;
 import com.john.campus.mapper.ResourceMapper;
+import com.john.campus.search.ElasticsearchIndex;
+import com.john.campus.search.ElasticsearchIndex.Hit;
 import com.john.campus.service.SearchService;
 import com.john.campus.vo.SearchResourceVO;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -67,20 +74,28 @@ public class SearchServiceImpl implements SearchService {
 
     /** 事件时钟可替换，日期归属统一交给 RankingPeriod。 */
     private final Clock clock;
+    private final ElasticsearchIndex fullText;
 
     @Autowired
     public SearchServiceImpl(
             ResourceMapper resourceMapper,
-            ObjectProvider<StringRedisTemplate> stringRedisTemplateProvider) {
-        this(resourceMapper, stringRedisTemplateProvider, Clock.systemUTC());
+            ObjectProvider<StringRedisTemplate> stringRedisTemplateProvider,
+            ObjectProvider<ElasticsearchIndex> fullText) {
+        this(resourceMapper, stringRedisTemplateProvider, Clock.systemUTC(), fullText.getIfAvailable());
     }
 
     /** 测试使用固定时钟覆盖上海自然周期边界。 */
     public SearchServiceImpl(ResourceMapper resourceMapper,
             ObjectProvider<StringRedisTemplate> stringRedisTemplateProvider, Clock clock) {
+        this(resourceMapper, stringRedisTemplateProvider, clock, null);
+    }
+
+    public SearchServiceImpl(ResourceMapper resourceMapper, ObjectProvider<StringRedisTemplate> stringRedisTemplateProvider,
+                             Clock clock, ElasticsearchIndex fullText) {
         this.resourceMapper = resourceMapper;
         this.stringRedisTemplateProvider = stringRedisTemplateProvider;
         this.clock = Objects.requireNonNull(clock, "时钟不能为空");
+        this.fullText = fullText;
     }
 
     /**
@@ -89,6 +104,16 @@ public class SearchServiceImpl implements SearchService {
     @Override
     public PageResult<SearchResourceVO> searchResources(SearchResourceQueryDTO query) {
         ResolvedSearchQuery resolvedQuery = resolveSearchQuery(query);
+        if (fullText != null && resolvedQuery.keyword() != null && (query == null || !query.isMetadataOnly())) {
+            List<Hit> hits = findCandidates(resolvedQuery);
+            if (hits != null && !hits.isEmpty()) {
+                PageResult<SearchResourceVO> result = authorizeCandidates(resolvedQuery, hits);
+                if (result.total() > 0) {
+                    recordSearchKeyword(resolvedQuery.keyword());
+                    return result;
+                }
+            }
+        }
         long total = resourceMapper.countApprovedResources(
                 resolvedQuery.keyword(),
                 resolvedQuery.categoryId(),
@@ -107,14 +132,62 @@ public class SearchServiceImpl implements SearchService {
                 resolvedQuery.courseName(),
                 resolvedQuery.resourceType(),
                 resolvedQuery.tag(),
-                resolvedQuery.sortBy(),
+                "relevance".equals(resolvedQuery.sortBy()) ? DEFAULT_SORT_BY : resolvedQuery.sortBy(),
                 resolvedQuery.order(),
                 resolvedQuery.offset(),
                 resolvedQuery.pageSize());
         List<SearchResourceVO> records = resources.stream()
-                .map(this::toSearchResourceVO)
+                .map(resource -> toSearchResourceVO(resource, List.of()))
                 .toList();
         return PageResult.of(records, resolvedQuery.pageNo(), resolvedQuery.pageSize(), total);
+    }
+
+    private List<Hit> findCandidates(ResolvedSearchQuery query) {
+        try {
+            return fullText.search(query.keyword(), query.categoryId(), query.resourceType(), query.courseName(), query.tag());
+        } catch (RuntimeException ex) {
+            log.warn("全文检索暂不可用，使用数据库关键词搜索: cause={}", ex.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    private PageResult<SearchResourceVO> authorizeCandidates(ResolvedSearchQuery query, List<Hit> hits) {
+        if (hits.isEmpty()) return PageResult.of(List.of(), query.pageNo(), query.pageSize(), 0);
+        Map<Long, Resource> current = resourceMapper.selectByIds(hits.stream().map(Hit::id).distinct().toList())
+                .stream().collect(Collectors.toMap(Resource::getId, Function.identity()));
+        List<SearchResourceVO> authorized = new ArrayList<>();
+        for (Hit hit : hits) {
+            Resource resource = current.remove(hit.id());
+            if (resource != null && resource.isApproved() && Objects.equals(resource.getRevision(), hit.revision())
+                    && (query.categoryId() == null || query.categoryId().equals(resource.getCategoryId()))
+                    && (query.resourceType() == null || query.resourceType().equals(resource.getResourceType()))
+                    && contains(resource.getCourseName(), query.courseName())
+                    && matchesTag(resource.getTags(), query.tag())) {
+                authorized.add(toSearchResourceVO(resource, hit.highlights()));
+            }
+        }
+        Comparator<SearchResourceVO> sort = switch (query.sortBy()) {
+            case SORT_BY_CREATED_AT -> Comparator.comparing(SearchResourceVO::createdAt);
+            case SORT_BY_DOWNLOAD_COUNT -> Comparator.comparing(SearchResourceVO::downloadCount);
+            case SORT_BY_FAVORITE_COUNT -> Comparator.comparing(SearchResourceVO::favoriteCount);
+            case SORT_BY_HOT_SCORE -> Comparator.comparing(SearchResourceVO::hotScore);
+            default -> null;
+        };
+        if (sort != null) {
+            if (ORDER_DESC.equals(query.order())) sort = sort.reversed();
+            authorized.sort(sort.thenComparing(SearchResourceVO::resourceId, Comparator.reverseOrder()));
+        }
+        int start = Math.min(query.offset(), authorized.size());
+        int end = Math.min(start + query.pageSize(), authorized.size());
+        return PageResult.of(List.copyOf(authorized.subList(start, end)), query.pageNo(), query.pageSize(), authorized.size());
+    }
+
+    private boolean contains(String value, String filter) {
+        return filter == null || (value != null && value.toLowerCase(Locale.ROOT).contains(filter.toLowerCase(Locale.ROOT)));
+    }
+
+    private boolean matchesTag(String value, String filter) {
+        return filter == null || splitTags(value).stream().anyMatch(tag -> tag.equalsIgnoreCase(filter));
     }
 
     /**
@@ -161,7 +234,8 @@ public class SearchServiceImpl implements SearchService {
         Integer resourceType = safeQuery.getResourceType();
         int pageNo = resolvePageNo(safeQuery.getPageNo());
         int pageSize = resolvePageSize(safeQuery.getPageSize());
-        String sortBy = resolveSortBy(safeQuery.getSortBy());
+        String sortBy = fullText != null && keyword != null && !StringUtils.hasText(safeQuery.getSortBy())
+                ? "relevance" : resolveSortBy(safeQuery.getSortBy());
         String order = resolveOrder(safeQuery.getOrder());
 
         validateTextLength(keyword, MAX_KEYWORD_LENGTH, "搜索关键词长度不能超过 100");
@@ -170,7 +244,7 @@ public class SearchServiceImpl implements SearchService {
         validatePositive(categoryId, "分类 ID 必须大于 0");
         validateResourceType(resourceType);
 
-        int offset = (pageNo - 1) * pageSize;
+        int offset = (int) Math.min(Integer.MAX_VALUE, (pageNo - 1L) * pageSize);
         return new ResolvedSearchQuery(
                 keyword,
                 categoryId,
@@ -257,7 +331,8 @@ public class SearchServiceImpl implements SearchService {
         boolean valid = SORT_BY_CREATED_AT.equals(normalizedSortBy)
                 || SORT_BY_DOWNLOAD_COUNT.equals(normalizedSortBy)
                 || SORT_BY_FAVORITE_COUNT.equals(normalizedSortBy)
-                || SORT_BY_HOT_SCORE.equals(normalizedSortBy);
+                || SORT_BY_HOT_SCORE.equals(normalizedSortBy)
+                || "relevance".equals(normalizedSortBy);
         if (!valid) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "排序字段不合法");
         }
@@ -301,7 +376,7 @@ public class SearchServiceImpl implements SearchService {
     /**
      * 搜索列表响应只暴露公开展示字段和统计快照。
      */
-    private SearchResourceVO toSearchResourceVO(Resource resource) {
+    private SearchResourceVO toSearchResourceVO(Resource resource, List<SearchResourceVO.Highlight> highlights) {
         return new SearchResourceVO(
                 resource.getId(),
                 resource.getTitle(),
@@ -313,7 +388,7 @@ public class SearchServiceImpl implements SearchService {
                 resource.getFavoriteCount(),
                 resource.getHotScore(),
                 resource.getCreatedAt(),
-                resource.getRevision());
+                resource.getRevision(), highlights);
     }
 
     /**

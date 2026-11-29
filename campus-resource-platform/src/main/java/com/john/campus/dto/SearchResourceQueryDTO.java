@@ -47,9 +47,11 @@ public class SearchResourceQueryDTO extends PageQuery {
      * 排序字段只能使用白名单名称，Service 会映射为真实数据库列名。
      */
     @Pattern(
-            regexp = "createdAt|downloadCount|favoriteCount|hotScore",
+            regexp = "relevance|createdAt|downloadCount|favoriteCount|hotScore",
             message = "排序字段不合法")
-    private String sortBy = "createdAt";
+    private String sortBy;
+
+    private boolean metadataOnly;
 
     /**
      * 排序方向只允许 asc 或 desc，避免后续拼接排序 SQL 时出现注入风险。

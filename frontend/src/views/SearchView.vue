@@ -30,11 +30,13 @@ const categoryError = ref('')
 const searchError = ref('')
 const preview = ref<ResourcePreviewTarget | null>(null)
 const previewLabel = computed(() => session.isLoggedIn.value ? '预览' : '登录后预览')
-let displayedQuery: SearchResourceQuery | undefined
+type PublicSearchQuery = Omit<SearchResourceQuery, 'metadataOnly'>
+let displayedQuery: PublicSearchQuery | undefined
 
 watch(() => route.fullPath, () => { preview.value = null })
 
 const sortOptions: Array<{ value: SearchResourceSortBy; label: string }> = [
+  { value: 'relevance', label: '相关度' },
   { value: 'createdAt', label: '最新创建' },
   { value: 'hotScore', label: '热度最高' },
   { value: 'downloadCount', label: '下载最多' },
@@ -54,13 +56,13 @@ function routePositiveInt(key: keyof SearchResourceQuery, maximum = Number.MAX_S
 const routeResourceType = routePositiveInt('resourceType')
 // 后端以有符号 int 计算分页偏移。
 const maxPageNo = Math.floor((2 ** 31 - 1) / pageSize) + 1
-const filters = ref<SearchResourceQuery>({
+const filters = ref<PublicSearchQuery>({
   keyword: routeText('keyword') ?? '',
   categoryId: routePositiveInt('categoryId'),
   courseName: routeText('courseName'),
   resourceType: resourceTypes.find((type) => type === routeResourceType),
   tag: routeText('tag'),
-  sortBy: sortOptions.find(({ value }) => value === routeText('sortBy'))?.value ?? 'createdAt',
+  sortBy: sortOptions.find(({ value }) => value === routeText('sortBy'))?.value ?? 'relevance',
   order: routeText('order') === 'asc' ? 'asc' : 'desc',
   pageNo: routePositiveInt('pageNo', maxPageNo) ?? 1,
   pageSize,
@@ -68,13 +70,24 @@ const filters = ref<SearchResourceQuery>({
 
 const resultStart = computed(() => (results.value.total === 0 ? 0 : (results.value.pageNo - 1) * results.value.pageSize + 1))
 
-function buildQuery(): SearchResourceQuery {
+function buildQuery(): PublicSearchQuery {
   const keyword = filters.value.keyword?.trim()
 
   return {
     ...filters.value,
     keyword: keyword || undefined,
+    sortBy: !keyword && filters.value.sortBy === 'relevance' ? 'createdAt' : filters.value.sortBy,
   }
+}
+
+function titleParts(item: SearchResourceItem) {
+  return item.highlights?.find(({ field }) => field === 'title')?.parts
+    ?? [{ text: item.title, matched: false }]
+}
+
+function excerpt(item: SearchResourceItem) {
+  return item.highlights?.find(({ field }) => field === 'body')
+    ?? item.highlights?.find(({ field }) => field === 'description')
 }
 
 async function loadCategories() {
@@ -133,7 +146,7 @@ function submitSearch() {
 function resetFilters() {
   filters.value = {
     keyword: '',
-    sortBy: 'createdAt',
+    sortBy: 'relevance',
     order: 'desc',
     pageNo: 1,
     pageSize,
@@ -177,7 +190,7 @@ onMounted(() => {
         <el-row :gutter="16">
           <el-col :xs="24" :sm="12" :lg="8">
             <el-form-item label="关键词">
-              <el-input v-model="filters.keyword" placeholder="标题、简介或标签" clearable @keyup.enter="submitSearch" />
+              <el-input v-model="filters.keyword" placeholder="标题、课程、标签或文档正文" clearable @keyup.enter="submitSearch" />
             </el-form-item>
           </el-col>
           <el-col :xs="24" :sm="12" :lg="8">
@@ -213,7 +226,7 @@ onMounted(() => {
           </el-col>
           <el-col :xs="24" :sm="12" :lg="4">
             <el-form-item label="排序方向">
-              <el-radio-group v-model="filters.order">
+              <el-radio-group v-model="filters.order" :disabled="filters.sortBy === 'relevance'">
                 <el-radio value="desc">降序</el-radio>
                 <el-radio value="asc">升序</el-radio>
               </el-radio-group>
@@ -233,7 +246,11 @@ onMounted(() => {
         <el-table-column label="资料标题" min-width="230">
           <template #default="{ row }">
             <div class="search-view__resource">
-              <span>{{ row.title }}</span>
+              <span>
+                <template v-for="(part, index) in titleParts(row)" :key="index">
+                  <mark v-if="part.matched">{{ part.text }}</mark><span v-else>{{ part.text }}</span>
+                </template>
+              </span>
               <el-button
                 class="search-view__preview"
                 round
@@ -241,6 +258,12 @@ onMounted(() => {
                 :aria-label="`${previewLabel}：${row.title}`"
                 @click="openPreview(row)"
               >{{ previewLabel }}</el-button>
+            </div>
+            <div v-if="excerpt(row)" class="search-view__excerpt">
+              <span class="search-view__excerpt-label">{{ excerpt(row)?.field === 'body' ? '正文' : '简介' }}</span>
+              <template v-for="(part, index) in excerpt(row)?.parts" :key="index">
+                <mark v-if="part.matched">{{ part.text }}</mark><span v-else>{{ part.text }}</span>
+              </template>
             </div>
           </template>
         </el-table-column>
@@ -284,6 +307,9 @@ onMounted(() => {
 
 <style scoped>
 .search-view__resource { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.search-view__excerpt { margin-top: 5px; color: var(--el-text-color-secondary); overflow-wrap: anywhere; }
+.search-view__excerpt-label { margin-inline-end: 6px; font-size: .75rem; }
+mark { background: #f9e9a5; color: #372b04; border-radius: 2px; padding-inline: 1px; }
 .search-view__preview {
   --el-button-text-color: #215e9c;
   --el-button-bg-color: #f1f5fa;

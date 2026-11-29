@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.john.campus.mapper.SearchIndexMapper">
+    <insert id="enqueue">
+        INSERT INTO resource_search_job (resource_id, revision) VALUES (#{id}, #{revision}) AS incoming
+        ON DUPLICATE KEY UPDATE
+            next_attempt_at = IF(incoming.revision > resource_search_job.revision, CURRENT_TIMESTAMP(3),
+                                 resource_search_job.next_attempt_at),
+            attempts = IF(incoming.revision > resource_search_job.revision, 0, resource_search_job.attempts),
+            revision = GREATEST(resource_search_job.revision, incoming.revision)
+    </insert>
+
+    <select id="scanResources" resultType="com.john.campus.mapper.SearchIndexMapper$Version">
+        SELECT id AS resource_id, revision
+        FROM resource WHERE id &gt; #{after} ORDER BY id LIMIT #{limit}
+    </select>
+
+    <select id="due" resultType="com.john.campus.mapper.SearchIndexMapper$Job">
+        SELECT resource_id, revision, indexed_revision, attempts
+        FROM resource_search_job
+        WHERE next_attempt_at &lt;= CURRENT_TIMESTAMP(3)
+        ORDER BY next_attempt_at, resource_id LIMIT 12
+    </select>
+
+    <select id="find" resultType="com.john.campus.mapper.SearchIndexMapper$Job">
+        SELECT resource_id, revision, indexed_revision, attempts
+        FROM resource_search_job WHERE resource_id = #{id}
+    </select>
+
+    <update id="claim">
+        UPDATE resource_search_job
+        SET attempts = LEAST(attempts + 1, 16),
+            next_attempt_at = TIMESTAMPADD(SECOND, #{delay}, CURRENT_TIMESTAMP(3))
+        WHERE resource_id = #{job.resourceId} AND revision = #{job.revision}
+          AND attempts = #{job.attempts} AND next_attempt_at &lt;= CURRENT_TIMESTAMP(3)
+    </update>
+
+    <update id="complete">
+        UPDATE resource_search_job
+        SET indexed_revision = #{revision}, next_attempt_at = NULL, attempts = 0
+        WHERE resource_id = #{id} AND revision = #{revision}
+          AND EXISTS (SELECT 1 FROM resource_search_generation WHERE id = 1 AND index_uuid = #{uuid})
+    </update>
+
+    <select id="generation" resultType="string">
+        SELECT index_uuid FROM resource_search_generation WHERE id = 1
+    </select>
+
+    <update id="changeGeneration">
+        UPDATE resource_search_generation SET index_uuid = #{uuid}
+        WHERE id = 1 AND index_uuid &lt;=&gt; #{expected,jdbcType=VARCHAR}
+    </update>
+
+    <update id="requeueAll">
+        UPDATE resource_search_job SET indexed_revision = NULL, attempts = 0, next_attempt_at = CURRENT_TIMESTAMP(3)
+    </update>
+</mapper>

@@ -23,6 +23,8 @@ import com.john.campus.mapper.AuditNotificationMapper;
 import com.john.campus.mapper.AuditNotificationMapper.Message;
 import com.john.campus.mapper.AuditRecordMapper;
 import com.john.campus.mapper.ResourceMapper;
+import com.john.campus.mapper.SearchIndexMapper;
+import com.john.campus.mapper.SearchIndexMapper.Job;
 import com.john.campus.mapper.UserMapper;
 import com.john.campus.service.impl.AdminAuthorization;
 import com.john.campus.service.impl.AuditNotificationRabbit;
@@ -108,6 +110,9 @@ class AuditServiceDatabaseIntegrationTest {
     private AuditNotificationMapper notificationMapper;
 
     @Autowired
+    private SearchIndexMapper searchIndexMapper;
+
+    @Autowired
     private AuditNotificationService notifications;
 
     @Autowired
@@ -131,12 +136,18 @@ class AuditServiceDatabaseIntegrationTest {
     @MockitoBean
     private FileAvailabilityService fileAvailabilityService;
 
-    @BeforeAll
-    static void requireDedicatedAuditTestSchema(@Autowired JdbcTemplate jdbcTemplate) {
+    static void requireDedicatedAuditTestSchema(JdbcTemplate jdbcTemplate) {
         // 本类的 @Sql 会重建表，先检查连接实际选中的库名。
         String schema = jdbcTemplate.queryForObject("SELECT DATABASE()", String.class);
         assertThat(schema).as("审核集成测试需要专用 schema")
                 .matches("(campus_resource_platform|campushub_[a-z0-9_]+)_audit_(test|fixture)");
+    }
+
+    @BeforeAll
+    static void initializeSearchIndexSchema(@Autowired JdbcTemplate jdbcTemplate) {
+        requireDedicatedAuditTestSchema(jdbcTemplate);
+        new ResourceDatabasePopulator(new ClassPathResource("sql/resource-search-test-schema.sql"))
+                .execute(Objects.requireNonNull(jdbcTemplate.getDataSource()));
     }
 
     @BeforeEach
@@ -170,6 +181,59 @@ class AuditServiceDatabaseIntegrationTest {
     void clearUserContext() {
         // 审核服务依赖登录上下文判断管理员权限，测试后必须清理 ThreadLocal。
         UserContextHolder.clear();
+    }
+
+    @Test
+    void shouldOnlyReplaceAndRequeueTheSearchJobWhenItsRevisionIncreases() {
+        long resourceId = 98001L;
+        jdbcTemplate.update("DELETE FROM resource_search_job WHERE resource_id = ?", resourceId);
+        searchIndexMapper.enqueue(resourceId, 5);
+        assertThat(searchIndexMapper.find(resourceId)).isEqualTo(new Job(resourceId, 5, null, 0));
+        assertThat(searchIndexMapper.claim(new Job(resourceId, 5, null, 0), 3600)).isEqualTo(1);
+        LocalDateTime retryAt = searchRetryAt(resourceId);
+
+        searchIndexMapper.enqueue(resourceId, 3);
+        searchIndexMapper.enqueue(resourceId, 5);
+
+        assertThat(searchIndexMapper.find(resourceId)).isEqualTo(new Job(resourceId, 5, null, 1));
+        assertThat(searchRetryAt(resourceId)).isEqualTo(retryAt);
+
+        searchIndexMapper.enqueue(resourceId, 6);
+
+        assertThat(searchIndexMapper.find(resourceId)).isEqualTo(new Job(resourceId, 6, null, 0));
+        assertThat(searchRetryAt(resourceId)).isBefore(retryAt);
+        assertThat(searchIndexMapper.due()).contains(new Job(resourceId, 6, null, 0));
+    }
+
+    @Test
+    void shouldRequireTheCurrentIndexUuidAndResourceRevisionToCompleteAJob() {
+        long resourceId = 98002L;
+        jdbcTemplate.update("DELETE FROM resource_search_job WHERE resource_id = ?", resourceId);
+        jdbcTemplate.update("UPDATE resource_search_generation SET index_uuid = NULL WHERE id = 1");
+        assertThat(searchIndexMapper.changeGeneration(null, "search-index-old")).isEqualTo(1);
+        searchIndexMapper.enqueue(resourceId, 7);
+        searchIndexMapper.complete(resourceId, 7, "search-index-old");
+        assertThat(searchIndexMapper.find(resourceId)).isEqualTo(new Job(resourceId, 7, 7L, 0));
+        assertThat(searchRetryAt(resourceId)).isNull();
+
+        assertThat(searchIndexMapper.changeGeneration("search-index-old", "search-index-new")).isEqualTo(1);
+        assertThat(searchIndexMapper.changeGeneration("search-index-old", "search-index-stale")).isZero();
+        assertThat(searchIndexMapper.generation()).isEqualTo("search-index-new");
+        searchIndexMapper.requeueAll();
+        assertThat(searchIndexMapper.due()).contains(new Job(resourceId, 7, null, 0));
+        searchIndexMapper.complete(resourceId, 7, "search-index-old");
+        searchIndexMapper.complete(resourceId, 6, "search-index-new");
+        assertThat(searchIndexMapper.find(resourceId)).isEqualTo(new Job(resourceId, 7, null, 0));
+        assertThat(searchRetryAt(resourceId)).isNotNull();
+
+        searchIndexMapper.complete(resourceId, 7, "search-index-new");
+        assertThat(searchIndexMapper.find(resourceId)).isEqualTo(new Job(resourceId, 7, 7L, 0));
+        assertThat(searchRetryAt(resourceId)).isNull();
+    }
+
+    private LocalDateTime searchRetryAt(long resourceId) {
+        return jdbcTemplate.queryForObject("SELECT next_attempt_at FROM resource_search_job WHERE resource_id = ?",
+                LocalDateTime.class, resourceId);
     }
 
     @Test

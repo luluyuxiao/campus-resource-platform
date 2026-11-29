@@ -114,6 +114,21 @@
 
 确认响应丢失后的客户端宕机由租约与事件幂等设计覆盖。本次故障实验验证路由返回、Broker 离线、重复投递与人工重放，尚无精确截断 ACK 的生产式故障实验。 [启用、回退与许可](AUDIT_NOTIFICATIONS.md)
 
+## 全文检索异步验收
+
+使用独立 MySQL、Redis、RabbitMQ 4.4.1、Tika 3.4.0、启用 SmartCN 的 Elasticsearch 9.5.7 和 Vue。后端使用打包应用，文件和数据库均为合成测试数据。按旧初始化脚本建库后执行全文迁移，原有分类记录仍可读取。
+
+| 验证 | 实际结果 |
+| --- | --- |
+| `mvn clean verify` | 358 项通过，0 失败、错误或跳过。真实 MySQL 覆盖旧版及同版任务幂等、较新版本重排、过期索引代际禁止完成。另覆盖文件可用性拒绝、解析过程中版本变化、权限候选过滤及降级。 |
+| `npm run test:unit` 和 `npm run build` | 126 项通过，前端生产构建成功。HTML 形状的正文作为文本展示。Vite 仍有包体积提示。 |
+| 文档提取 | 实际上传 TXT、PDF、DOCX、PPTX 并经管理员审批，使用只出现在正文里的词命中。SmartCN 能切出「数据库」和「索引」，浏览器将 Word 正文中的「哈希表」高亮。 |
+| 审核与可见性 | 待审、拒绝和其他用户无法访问的资料未进入公开搜索。故意停止 RabbitMQ 让 Elasticsearch 保留旧正文，通过真实接口编辑、拒绝、重审和直接删除，旧正文查询均为 0 条、0 页。恢复后新正文入索引。下架和删除写出无正文的墓碑。 |
+| 乱序与重建 | 下架后重投旧 RabbitMQ 事件，旧外部版本写入被 Elasticsearch 拒绝。删除测试物理索引后，新 UUID 触发已有版本重排，受控别名、SmartCN 映射与正文命中恢复。 |
+| `docker compose config --quiet` | 基础、RabbitMQ 和全文搜索扩展合并通过。 |
+
+真实解析样本使用本地文件存储。旧版 DOC/PPT、OCR、生产负载及超出 500 候选范围的检索未在本轮实测。 [全文检索与部署](FULL_TEXT_SEARCH.md)
+
 ## 详情缓存版本补偿
 
 - 修复前，`ResourceServiceImplCacheTest#reapprovalShouldNeverWriteSnapshotOutsideTheSharedCacheLock` 的红测因 `ResourceServiceImpl.java:258` 在锁外回填而失败。修复后，公开详情的完整查询经缓存服务同一把锁协调。

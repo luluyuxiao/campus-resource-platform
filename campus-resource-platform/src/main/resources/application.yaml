@@ -74,6 +74,15 @@ mybatis:
     map-underscore-to-camel-case: true
 
 app:
+  full-text:
+    enabled: ${APP_FULL_TEXT_ENABLED:false}
+    tika-url: ${APP_TIKA_URL:http://localhost:9998}
+    elasticsearch-url: ${APP_ELASTICSEARCH_URL:http://localhost:9200}
+    elasticsearch-api-key: ${APP_ELASTICSEARCH_API_KEY:}
+    elasticsearch-username: ${APP_ELASTICSEARCH_USERNAME:elastic}
+    elasticsearch-password: ${APP_ELASTICSEARCH_PASSWORD:}
+    index: ${APP_ELASTICSEARCH_INDEX:campushub-resources-v1}
+    relay-delay-ms: ${APP_FULL_TEXT_RELAY_DELAY_MS:2500}
   audit-notifications:
     mode: ${APP_AUDIT_NOTIFICATIONS_MODE:off}
     poll-delay-ms: ${APP_AUDIT_NOTIFICATIONS_POLL_DELAY_MS:3000}

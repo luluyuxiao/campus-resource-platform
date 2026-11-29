@@ -14,6 +14,7 @@ import com.john.campus.exception.BusinessException;
 import com.john.campus.mapper.AuditRecordMapper;
 import com.john.campus.mapper.FileInfoMapper;
 import com.john.campus.mapper.ResourceMapper;
+import com.john.campus.search.SearchIndexJobs;
 import com.john.campus.service.AuditService;
 import com.john.campus.service.FileAvailabilityService;
 import com.john.campus.service.FileStorageService;
@@ -28,6 +29,7 @@ import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -83,6 +85,12 @@ public class AuditServiceImpl implements AuditService {
      */
     private final ResourceDetailCacheService resourceDetailCacheService;
     private final AuditNotificationService auditNotifications;
+    private SearchIndexJobs searchIndexJobs;
+
+    @Autowired(required = false)
+    void setSearchIndexJobs(SearchIndexJobs searchIndexJobs) {
+        this.searchIndexJobs = searchIndexJobs;
+    }
 
     public AuditServiceImpl(
             AdminAuthorization adminAuthorization,
@@ -162,6 +170,7 @@ public class AuditServiceImpl implements AuditService {
                 resource.getStatus(),
                 Resource.STATUS_APPROVED,
                 auditReason);
+        enqueueSearchIndex(resource);
         invalidateDetailCacheAfterCommit(resourceId);
         runAfterCommit("初始化热门资料排行榜", () -> rankingService.initializeApprovedResource(resourceId));
         return toAuditResultVO(auditRecord, approvedAt, null);
@@ -196,6 +205,7 @@ public class AuditServiceImpl implements AuditService {
                 resource.getStatus(),
                 Resource.STATUS_REJECTED,
                 rejectReason);
+        enqueueSearchIndex(resource);
         invalidateDetailCacheAfterCommit(resourceId);
         return toAuditResultVO(auditRecord, null, null);
     }
@@ -234,6 +244,7 @@ public class AuditServiceImpl implements AuditService {
                 resource.getStatus(),
                 Resource.STATUS_OFFLINE,
                 offlineReason);
+        enqueueSearchIndex(resource);
         invalidateDetailCacheAfterCommit(resourceId);
         runAfterCommit("移除热门资料排行榜成员", () -> rankingService.removeOfflineResource(resourceId));
         return toAuditResultVO(auditRecord, null, offlineAt);
@@ -242,6 +253,10 @@ public class AuditServiceImpl implements AuditService {
     /**
      * 缓存失效与审核事务解耦：只在提交成功后触发，直接 DELETE 缓存 Key。
      */
+    private void enqueueSearchIndex(Resource resource) {
+        if (searchIndexJobs != null) searchIndexJobs.enqueue(resource.getId(), resource.getRevision() + 1);
+    }
+
     private void invalidateDetailCacheAfterCommit(long resourceId) {
         if (resourceDetailCacheService != null) {
             runAfterCommit("失效公开资料详情缓存", () -> resourceDetailCacheService.invalidate(resourceId));

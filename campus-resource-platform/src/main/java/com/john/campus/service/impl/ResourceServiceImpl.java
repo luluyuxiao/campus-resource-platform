@@ -13,6 +13,7 @@ import com.john.campus.exception.BusinessException;
 import com.john.campus.mapper.CategoryMapper;
 import com.john.campus.mapper.FileInfoMapper;
 import com.john.campus.mapper.ResourceMapper;
+import com.john.campus.search.SearchIndexJobs;
 import com.john.campus.mapper.UserFileAuthorizationMapper;
 import com.john.campus.service.RankingService;
 import com.john.campus.service.ResourceDetailCacheService;
@@ -43,6 +44,12 @@ import org.springframework.util.StringUtils;
  */
 @Service
 public class ResourceServiceImpl implements ResourceService {
+    private SearchIndexJobs searchIndexJobs;
+
+    @Autowired(required = false)
+    void setSearchIndexJobs(SearchIndexJobs searchIndexJobs) {
+        this.searchIndexJobs = searchIndexJobs;
+    }
 
     private static final Logger log = LoggerFactory.getLogger(ResourceServiceImpl.class);
 
@@ -167,6 +174,7 @@ public class ResourceServiceImpl implements ResourceService {
             throw duplicateResource();
         }
         replacement.setRevision(current.getRevision() + 1);
+        if (searchIndexJobs != null) searchIndexJobs.enqueue(resourceId, replacement.getRevision());
         if (current.isApproved()) retirePublicResourceAfterCommit(resourceId, false);
         return toEditVO(replacement);
     }
@@ -185,6 +193,7 @@ public class ResourceServiceImpl implements ResourceService {
             if (latest != null && Integer.valueOf(Resource.STATUS_DELETED).equals(latest.getStatus())) return;
             throw staleResource();
         }
+        if (searchIndexJobs != null) searchIndexJobs.enqueue(resourceId, revision + 1);
         retirePublicResourceAfterCommit(resourceId, true);
     }
 

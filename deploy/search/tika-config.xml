@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<properties>
+    <server>
+        <params>
+            <taskTimeoutMillis>18000</taskTimeoutMillis>
+            <taskPulseMillis>1000</taskPulseMillis>
+        </params>
+    </server>
+</properties>

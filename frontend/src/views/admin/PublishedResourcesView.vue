@@ -69,6 +69,7 @@ async function loadPublishedResources() {
 
   try {
     result.value = await searchResources({
+      metadataOnly: true,
       ...filters.value,
       keyword: filters.value.keyword?.trim() || undefined,
       courseName: filters.value.courseName?.trim() || undefined,

@@ -1614,7 +1614,7 @@ Redis 未装配或读取异常时，日/周/月返回空列表，不用历史总
 
 ## 10. 搜索模块
 
-> 10.1 搜索资料接口已按当前 `SearchController`、`SearchServiceImpl`、`SearchResourceQueryDTO` 和 `SearchResourceVO` 同步，接口已实现并通过全量测试。首版基于 MySQL 模糊查询，非空关键词写入 Redis 热门搜索词 ZSet；首版未实现搜索限流，`42901` 为设计预留错误码。10.2 搜索建议接口仍为后续任务，尚未实现。
+> 启用 Elasticsearch 时，带关键词的公开查询匹配标题、简介、课程、标签与正文。MySQL 负责公开状态和版本复核，也可按元数据查询。10.2 搜索建议仍待交付。 [部署及查询上限](../campushub/FULL_TEXT_SEARCH.md)
 
 ### 10.1 搜索资料
 
@@ -1635,10 +1635,13 @@ Redis 未装配或读取异常时，日/周/月返回空列表，不用历史总
 | `courseName` | string | 否 | 课程名称 |
 | `resourceType` | int | 否 | 资料类型 |
 | `tag` | string | 否 | 标签 |
-| `sortBy` | string | 否 | 排序：`createdAt`、`downloadCount`、`favoriteCount`、`hotScore` |
-| `order` | string | 否 | `asc` 或 `desc`，默认 `desc` |
+| `sortBy` | string | 否 | `relevance`、`createdAt`、`downloadCount`、`favoriteCount`、`hotScore` |
+| `order` | string | 否 | `asc` 或 `desc`，默认 `desc`。相关度固定从高到低。 |
+| `metadataOnly` | boolean | 否 | `true` 时使用原有 MySQL 元数据检索。 |
 | `pageNo` | int | 否 | 页码 |
 | `pageSize` | int | 否 | 每页数量 |
+
+全文命中的 `highlights` 包含 `field` 与 `parts`。每段由 `text` 和 `matched` 组成，客户端按纯文本展示，对匹配段加样式。全文响应的总数和页数以至多 500 个候选中经 MySQL 复核的条目计算。
 
 请求示例 JSON：
 

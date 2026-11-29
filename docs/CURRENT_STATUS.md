@@ -1,5 +1,9 @@
 # 当前项目状态
 
+## 公开资料全文检索（2026-11-29）
+
+- Apache Tika 提取 PDF、Word、PPT 和文本正文。RabbitMQ 驱动索引同步，Elasticsearch SmartCN 提供中文切词、相关度和高亮。MySQL 权威状态与版本决定候选是否可公开。全文默认关闭。 [部署](campushub/FULL_TEXT_SEARCH.md) · [验收](campushub/TEST_REPORT.md#全文检索异步验收)
+
 ## 审核通知与 RabbitMQ（2026-11-29）
 
 - 审核写入通知 Outbox，消息中心展示通过、拒绝和下架结果，管理员可重放失败事件。真实 RabbitMQ 验收停机重试、重复投递、路由不可达和死信隔离，浏览器验收收件箱与已读。后端 344 项、前端 125 项通过。默认关闭，启用前需新增迁移。 [部署](campushub/AUDIT_NOTIFICATIONS.md) · [验收](campushub/TEST_REPORT.md#审核通知异步验收)

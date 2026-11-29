@@ -1,5 +1,5 @@
 /** 后端搜索接口允许的排序字段，避免页面直接拼接任意字段。 */
-export type SearchResourceSortBy = 'createdAt' | 'downloadCount' | 'favoriteCount' | 'hotScore'
+export type SearchResourceSortBy = 'relevance' | 'createdAt' | 'downloadCount' | 'favoriteCount' | 'hotScore'
 
 export type SearchOrder = 'asc' | 'desc'
 
@@ -14,6 +14,7 @@ export interface SearchResourceQuery {
   order?: SearchOrder
   pageNo?: number
   pageSize?: number
+  metadataOnly?: boolean
 }
 
 /** 搜索结果 records 内由后端文档明确给出的字段。 */
@@ -29,4 +30,8 @@ export interface SearchResourceItem {
   favoriteCount: number
   hotScore: number
   createdAt: string
+  highlights?: Array<{
+    field: 'title' | 'description' | 'course' | 'tags' | 'body'
+    parts: Array<{ text: string; matched: boolean }>
+  }>
 }

@@ -65,13 +65,30 @@ describe('SearchView', () => {
     expect(getCategories).toHaveBeenCalledWith({ parentId: 0 })
     expect(searchResources).toHaveBeenCalledWith({
       keyword: '数据结构',
-      sortBy: 'createdAt',
+      sortBy: 'relevance',
       order: 'desc',
       pageNo: 1,
       pageSize: 10,
     })
     expect(wrapper.text()).toContain('数据结构期末复习提纲')
     expect(wrapper.text()).toContain('已审核通过资料')
+    wrapper.unmount()
+  })
+
+  it('将正文高亮渲染为文本和 mark 元素', async () => {
+    const result = await vi.mocked(searchResources)({ keyword: '数据结构' })
+    result.records[0]!.highlights = [{
+      field: 'body',
+      parts: [
+        { text: '<img src=x onerror=alert(1)>', matched: false },
+        { text: '数据结构', matched: true },
+      ],
+    }]
+    vi.mocked(searchResources).mockResolvedValueOnce(result)
+    const { wrapper } = await mountSearch()
+    expect(wrapper.get('mark').text()).toBe('数据结构')
+    expect(wrapper.text()).toContain('<img src=x onerror=alert(1)>')
+    expect(wrapper.find('img[src="x"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -100,7 +117,7 @@ describe('SearchView', () => {
 
   it('访客登录后可恢复结果的筛选、排序和页码', async () => {
     const { wrapper, router } = await mountSearch('/search?keyword=数据结构&categoryId=10&courseName=Algorithms&resourceType=2&tag=review&sortBy=hotScore&order=asc&pageNo=2')
-    await wrapper.get('input[placeholder="标题、简介或标签"]').setValue('未提交关键词')
+    await wrapper.get('input[placeholder="标题、课程、标签或文档正文"]').setValue('未提交关键词')
     const previewButton = wrapper.get('[data-test="search-preview-20001"]')
     expect(previewButton.text()).toBe('登录后预览')
     await previewButton.trigger('click')

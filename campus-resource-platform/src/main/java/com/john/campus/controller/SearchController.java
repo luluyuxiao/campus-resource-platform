@@ -6,6 +6,8 @@ import com.john.campus.dto.SearchResourceQueryDTO;
 import com.john.campus.service.SearchService;
 import com.john.campus.vo.SearchResourceVO;
 import jakarta.validation.Valid;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -31,8 +33,9 @@ public class SearchController {
      * 查询参数由 SearchResourceQueryDTO 绑定，@Valid 触发关键词长度、分类 ID、排序等校验。
      */
     @GetMapping("/resources")
-    public ApiResponse<PageResult<SearchResourceVO>> searchResources(
+    public ResponseEntity<ApiResponse<PageResult<SearchResourceVO>>> searchResources(
             @Valid SearchResourceQueryDTO query) {
-        return ApiResponse.success(searchService.searchResources(query));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(ApiResponse.success(searchService.searchResources(query)));
     }
 }

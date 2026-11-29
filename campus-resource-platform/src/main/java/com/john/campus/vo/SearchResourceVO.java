@@ -29,5 +29,8 @@ public record SearchResourceVO(
         Long favoriteCount,
         BigDecimal hotScore,
         LocalDateTime createdAt,
-        long revision) {
+        long revision,
+        List<Highlight> highlights) {
+    public record Highlight(String field, List<HighlightPart> parts) {}
+    public record HighlightPart(String text, boolean matched) {}
 }

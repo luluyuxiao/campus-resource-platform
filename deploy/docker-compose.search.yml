@@ -1,0 +1,58 @@
+services:
+  backend:
+    environment:
+      APP_FULL_TEXT_ENABLED: ${APP_FULL_TEXT_ENABLED:-false}
+      APP_TIKA_URL: http://tika:9998
+      APP_ELASTICSEARCH_URL: http://elasticsearch:9200
+      APP_ELASTICSEARCH_API_KEY: ${APP_ELASTICSEARCH_API_KEY:-}
+      APP_ELASTICSEARCH_USERNAME: ${APP_ELASTICSEARCH_USERNAME:-elastic}
+      APP_ELASTICSEARCH_PASSWORD: ${APP_ELASTICSEARCH_PASSWORD:?请设置 Elasticsearch 专用密码}
+      APP_ELASTICSEARCH_INDEX: ${APP_ELASTICSEARCH_INDEX:-campushub-resources-v1}
+    networks:
+      - application
+      - document_parser
+      - search_index
+
+  tika:
+    image: apache/tika:3.4.0.0@sha256:9f3e5bb9da4229a971a4839416b3204499f20668ee834fa741a6a7504bbea7bf
+    restart: unless-stopped
+    mem_limit: ${TIKA_MEMORY_LIMIT:-768m}
+    read_only: true
+    command: ["-c", "/etc/tika/campushub.xml"]
+    volumes:
+      - ./search/tika-config.xml:/etc/tika/campushub.xml:ro
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=192m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - document_parser
+
+  elasticsearch:
+    image: campus-resource-platform-elasticsearch:9.5.7-smartcn
+    build:
+      context: ./search
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "true"
+      xpack.security.http.ssl.enabled: "false"
+      xpack.security.transport.ssl.enabled: "false"
+      ELASTIC_PASSWORD: ${APP_ELASTICSEARCH_PASSWORD:?请设置 Elasticsearch 专用密码}
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+    mem_limit: ${ELASTICSEARCH_MEMORY_LIMIT:-1536m}
+    volumes:
+      - full_text_index:/usr/share/elasticsearch/data
+    networks:
+      - search_index
+
+networks:
+  document_parser:
+    internal: true
+  search_index:
+    internal: true
+
+volumes:
+  full_text_index:

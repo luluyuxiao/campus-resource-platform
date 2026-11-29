@@ -5,9 +5,14 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import com.john.campus.dto.SearchResourceQueryDTO;
 import com.john.campus.dto.HotSearchKeywordRankingQueryDTO;
+import com.john.campus.entity.Resource;
 import com.john.campus.mapper.ResourceMapper;
+import com.john.campus.search.ElasticsearchIndex;
+import com.john.campus.search.ElasticsearchIndex.Hit;
 import com.john.campus.service.impl.SearchServiceImpl;
 import com.john.campus.service.impl.RankingServiceImpl;
+import com.john.campus.vo.SearchResourceVO.Highlight;
+import com.john.campus.vo.SearchResourceVO.HighlightPart;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.*;
@@ -19,6 +24,79 @@ import org.springframework.data.redis.core.ZSetOperations;
 
 /** 用共享内存分数验证真实写后读与自然周期隔离，旧桶保留以防止假阳性。 */
 class SearchServiceImplTest {
+    @Test
+    @SuppressWarnings("unchecked")
+    void fullTextShouldFilterCurrentStatusAndRevisionBeforeCountingAndPaginating() {
+        ResourceMapper mapper = mock(ResourceMapper.class);
+        ObjectProvider<StringRedisTemplate> provider = mock(ObjectProvider.class);
+        ElasticsearchIndex index = mock(ElasticsearchIndex.class);
+        SearchService service = new SearchServiceImpl(mapper, provider, Clock.systemUTC(), index);
+        List<Highlight> firstHighlight = bodyHighlight("第一份公开资料");
+        List<Highlight> secondHighlight = bodyHighlight("第二份公开资料");
+        when(index.search("算法", null, null, null, null)).thenReturn(List.of(
+                new Hit(31, 2, bodyHighlight("待审核正文")),
+                new Hit(11, 3, firstHighlight),
+                new Hit(41, 2, bodyHighlight("修改前的旧正文")),
+                new Hit(51, 1, bodyHighlight("已不存在资料的正文")),
+                new Hit(21, 4, secondHighlight),
+                new Hit(61, 5, bodyHighlight("下架正文")),
+                new Hit(71, 2, bodyHighlight("已删除正文"))));
+        when(mapper.selectByIds(List.of(31L, 11L, 41L, 51L, 21L, 61L, 71L))).thenReturn(List.of(
+                searchableResource(71, 2, Resource.STATUS_DELETED),
+                searchableResource(21, 4, Resource.STATUS_APPROVED),
+                searchableResource(61, 5, Resource.STATUS_OFFLINE),
+                searchableResource(31, 2, Resource.STATUS_PENDING_REVIEW),
+                searchableResource(41, 3, Resource.STATUS_APPROVED),
+                searchableResource(11, 3, Resource.STATUS_APPROVED)));
+
+        SearchResourceQueryDTO query = new SearchResourceQueryDTO();
+        query.setKeyword(" 算法 ");
+        query.setSortBy("relevance");
+        query.setPageSize(1);
+        var firstPage = service.searchResources(query);
+        query.setPageNo(2);
+        var secondPage = service.searchResources(query);
+        query.setPageNo(3);
+        var exhaustedPage = service.searchResources(query);
+
+        assertThat(firstPage.total()).isEqualTo(2);
+        assertThat(firstPage.records()).singleElement().satisfies(resource -> {
+            assertThat(resource.resourceId()).isEqualTo(11L);
+            assertThat(resource.highlights()).isEqualTo(firstHighlight);
+        });
+        assertThat(secondPage.total()).isEqualTo(2);
+        assertThat(secondPage.records()).singleElement().satisfies(resource -> {
+            assertThat(resource.resourceId()).isEqualTo(21L);
+            assertThat(resource.highlights()).isEqualTo(secondHighlight);
+        });
+        assertThat(exhaustedPage.total()).isEqualTo(2);
+        assertThat(exhaustedPage.records()).isEmpty();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void fullTextFailureShouldUseApprovedDatabaseSearchWithoutIndexHighlights() {
+        ResourceMapper mapper = mock(ResourceMapper.class);
+        ObjectProvider<StringRedisTemplate> provider = mock(ObjectProvider.class);
+        ElasticsearchIndex index = mock(ElasticsearchIndex.class);
+        SearchService service = new SearchServiceImpl(mapper, provider, Clock.systemUTC(), index);
+        when(index.search("算法", null, null, null, null)).thenThrow(new IllegalStateException("index unavailable"));
+        when(mapper.countApprovedResources("算法", null, null, null, null)).thenReturn(1L);
+        when(mapper.searchApprovedResources(eq("算法"), isNull(), isNull(), isNull(), isNull(),
+                anyString(), anyString(), eq(0), anyInt())).thenReturn(List.of(
+                        searchableResource(11, 3, Resource.STATUS_APPROVED)));
+        SearchResourceQueryDTO query = new SearchResourceQueryDTO();
+        query.setKeyword("算法");
+
+        var result = service.searchResources(query);
+
+        assertThat(result.total()).isEqualTo(1);
+        assertThat(result.records()).singleElement().satisfies(resource -> {
+            assertThat(resource.resourceId()).isEqualTo(11L);
+            assertThat(resource.highlights()).isEmpty();
+        });
+    }
+
     @Test
     @SuppressWarnings("unchecked")
     void searchAndRankingShouldKeepOldScoresOutsideNewPeriods() {
@@ -103,5 +181,17 @@ class SearchServiceImplTest {
         query.setKeyword("   ");
         assertThat(service.searchResources(query).records()).isEmpty();
         verifyNoInteractions(provider, clock);
+    }
+
+    private static List<Highlight> bodyHighlight(String text) {
+        return List.of(new Highlight("body", List.of(new HighlightPart(text, true))));
+    }
+
+    private static Resource searchableResource(long id, long revision, int status) {
+        Resource resource = new Resource();
+        resource.setId(id);
+        resource.setRevision(revision);
+        resource.setStatus(status);
+        return resource;
     }
 }

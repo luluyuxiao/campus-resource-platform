@@ -1,5 +1,10 @@
 # 分支交接记录
 
+## 2026-11-29 公开资料全文检索
+
+- 启用前执行 `20261129_resource_search.sql`，加载搜索与 RabbitMQ Compose，并设置 `APP_FULL_TEXT_ENABLED=true`。保持所有实例的索引别名和开关一致。关闭开关可回退到原 MySQL 搜索，资料与索引任务表继续保留。 [部署与恢复](campushub/FULL_TEXT_SEARCH.md)
+- 后端 358 项、前端 126 项通过。真实链路覆盖四种文档、中文高亮、停止 Broker 后的旧索引权限门禁、重放和索引重建。 [验收](campushub/TEST_REPORT.md#全文检索异步验收)
+
 ## 2026-11-29 审核通知与 RabbitMQ
 
 - 审核通知兼容旧库的默认关闭模式。启用前执行 `20261129_audit_notification.sql`，统一升级后台实例，再开放前端导航。停机可切到 MySQL 本地交付，原事件与通知继续保留。 [配置与回退](campushub/AUDIT_NOTIFICATIONS.md)
