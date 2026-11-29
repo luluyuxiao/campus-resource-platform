@@ -1,5 +1,9 @@
 # 当前项目状态
 
+## 搜索建议与自动补全（2026-11-29）
+
+- 首页与搜索页使用同一个补全组件。建议读取 MySQL 当前公开资料的标题和课程。隔离环境验证旧 Elasticsearch 文档保留时建议仍排除不可见资料，ES 停止后建议继续可用。后端 363 项、前端 129 项通过。 [验收](campushub/TEST_REPORT.md#搜索建议与自动补全验收)
+
 ## 公开资料全文检索（2026-11-29）
 
 - Apache Tika 提取 PDF、Word、PPT 和文本正文。RabbitMQ 驱动索引同步，Elasticsearch SmartCN 提供中文切词、相关度和高亮。MySQL 权威状态与版本决定候选是否可公开。全文默认关闭。 [部署](campushub/FULL_TEXT_SEARCH.md) · [验收](campushub/TEST_REPORT.md#全文检索异步验收)

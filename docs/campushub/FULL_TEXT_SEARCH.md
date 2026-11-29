@@ -22,3 +22,11 @@
 4. 关闭 `APP_FULL_TEXT_ENABLED` 回退到原搜索。保留新增表和索引卷。重新启用时统一重启应用并回扫存量。若从快照恢复同 UUID 的旧内容，先停止全文实例并由运维将单行 `resource_search_generation.index_uuid` 置空，再启动实例补投。
 
  [接口与返回字段](../api/api-reference.md) · [测试报告](TEST_REPORT.md)
+
+## 搜索建议与自动补全
+
+首页和搜索页在输入至少两个字符后防抖请求建议，支持点选、方向键与 Enter，Escape 可收起。中文输入法组词期间暂停请求与提交。输入更新、清空、失焦或卸载会取消旧请求，已发出的迟到响应也不会写回。建议服务失败时可以继续手动搜索。 [WAI-ARIA Combobox 模式](https://www.w3.org/WAI/ARIA/apg/patterns/combobox/)
+
+建议接口匿名开放，每次查询直接读取 MySQL 当前公开资料的标题和课程名。标题和课程名分别使用状态和前缀范围，去重后返回。每支查询和最终列表均有 20 条的最大上限，应用为建议查询设置 1 秒的 SQL 超时。建议只依赖当前发布状态，Elasticsearch 延迟、重建或停机均无法带回旧标题和课程。服务端不会通过索引正文、摘要、非公开元数据或热词生成建议。未来引入私有或团队资料时，应先把同一个公开可见性规则扩展到建议和公开搜索。
+
+上线前对存量库执行 `sql/migrations/20261129_search_suggestions.sql`，新库的 `sql/init.sql` 已内置两个复合索引。回退应用时可保留这两个索引，无需更新索引任务或重建 Elasticsearch。确需撤回索引时，仅删除本次新增的 `idx_resource_status_title` 和 `idx_resource_status_course`。 [接口契约](../api/api-reference.md#102-获取搜索建议)

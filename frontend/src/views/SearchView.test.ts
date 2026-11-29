@@ -5,14 +5,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { session } from '../state/session'
 import SearchView from './SearchView.vue'
 
-const { getCategories, searchResources, getResourcePreview } = vi.hoisted(() => ({
+const { getCategories, searchResources, getResourcePreview, getSearchSuggestions } = vi.hoisted(() => ({
   getCategories: vi.fn(),
   searchResources: vi.fn(),
   getResourcePreview: vi.fn(),
+  getSearchSuggestions: vi.fn(),
 }))
 
 vi.mock('../api/categories', () => ({ getCategories }))
-vi.mock('../api/search', () => ({ searchResources }))
+vi.mock('../api/search', () => ({ searchResources, getSearchSuggestions }))
 vi.mock('../api/resources', () => ({ getResourcePreview }))
 
 async function mountSearch(path = '/search?keyword=数据结构') {
@@ -34,6 +35,7 @@ describe('SearchView', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     session.clearSession()
+    getSearchSuggestions.mockResolvedValue([])
     getCategories.mockResolvedValue([{ categoryId: 10, parentId: 0, categoryName: '计算机基础', description: null, sortOrder: 1 }])
     searchResources.mockImplementation(async ({ pageNo }) => {
       const resource = {

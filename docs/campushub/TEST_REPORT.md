@@ -129,6 +129,21 @@
 
 真实解析样本使用本地文件存储。旧版 DOC/PPT、OCR、生产负载及超出 500 候选范围的检索未在本轮实测。 [全文检索与部署](FULL_TEXT_SEARCH.md)
 
+## 搜索建议与自动补全验收
+
+使用独立 MySQL、Redis、Elasticsearch 和打包后端。用旧初始化脚本建库后执行建议索引迁移，已存在的分类记录保留。关闭 RabbitMQ 投递并在 Elasticsearch 中保留过期版本，通过真实资料接口改变 MySQL 状态。
+
+| 验证 | 实际结果 |
+| --- | --- |
+| `mvn clean verify` | 363 项通过，0 失败、错误或跳过。含五种资料状态、撤回后立即排除、特殊字符字面匹配、参数与 Unicode 长度、排序去重及限量。 |
+| `npm run test:unit`、`npm run build` | 129 项通过，生产构建成功。覆盖迟到响应、输入法组词、方向键、长按 Enter 和接口失败后手动提交。Vite 保留包体积提示。 |
+| 真实 HTTP | 待审、已拒、下架、删除及编辑后等待复审的资料建议均被排除。下架、删除和编辑场景逐个确认 Elasticsearch 的旧标题仍在。重新审核通过后，新标题与新课程立即进入建议。匿名访问、上传者、其他用户与管理员得到相同公开建议。 |
+| 依赖故障和响应 | Elasticsearch 停止后仍返回相同建议。Redis 热词中的任意测试输入没有进入建议。成功响应声明 `Cache-Control: no-store`。 |
+| MySQL 执行计划 | 增加 10,000 条合成资料后，标题与课程两个前缀查询均采用对应的 `range` 索引。此项核对执行路径和查询边界。 |
+| 浏览器 | 首页点选建议进入对应结果。搜索页使用方向键与 Enter 完成关键词并刷新结果。 |
+
+建议验收对应现有公开资料模型。未来新增私有或团队空间时，需同步扩展公开查询使用的可见性条件。 [接口与部署](FULL_TEXT_SEARCH.md#搜索建议与自动补全)
+
 ## 详情缓存版本补偿
 
 - 修复前，`ResourceServiceImplCacheTest#reapprovalShouldNeverWriteSnapshotOutsideTheSharedCacheLock` 的红测因 `ResourceServiceImpl.java:258` 在锁外回填而失败。修复后，公开详情的完整查询经缓存服务同一把锁协调。

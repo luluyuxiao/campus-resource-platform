@@ -74,6 +74,8 @@ CREATE TABLE `resource` (
   PRIMARY KEY (id),
   UNIQUE KEY uk_resource_active_duplicate (uploader_id, file_id, active_duplicate_guard),
   KEY idx_resource_status_created (status, created_at),
+  KEY idx_resource_status_title (status, title),
+  KEY idx_resource_status_course (status, course_name),
   KEY idx_resource_uploader_status (uploader_id, status, created_at),
   KEY idx_resource_file (file_id)
 );

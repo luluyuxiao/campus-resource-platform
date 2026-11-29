@@ -55,9 +55,11 @@
         updated_at
     </sql>
 
-    <!-- 公开搜索统一过滤条件：任何普通搜索都必须固定 status=1，避免未审核资料泄露。 -->
+    <sql id="PublicSearchVisibility">status = 1</sql>
+
+    <!-- 公开搜索统一过滤条件。 -->
     <sql id="ApprovedSearchWhere">
-        WHERE status = 1
+        WHERE <include refid="PublicSearchVisibility"/>
         <if test="keyword != null and keyword != ''">
           AND (
               title LIKE CONCAT('%', #{keyword}, '%')
@@ -308,6 +310,25 @@
         SELECT COUNT(1)
         FROM `resource`
         <include refid="ApprovedSearchWhere"/>
+    </select>
+
+    <select id="selectPublicSearchSuggestions" resultType="string" timeout="1">
+        SELECT suggestion
+        FROM (
+            (SELECT DISTINCT title AS suggestion
+             FROM `resource`
+             WHERE <include refid="PublicSearchVisibility"/>
+               AND title LIKE #{pattern} ESCAPE '!'
+             ORDER BY title LIMIT #{limit})
+            UNION DISTINCT
+            (SELECT DISTINCT course_name AS suggestion
+             FROM `resource`
+             WHERE <include refid="PublicSearchVisibility"/>
+               AND course_name LIKE #{pattern} ESCAPE '!'
+             ORDER BY course_name LIMIT #{limit})
+        ) AS candidates
+        ORDER BY suggestion
+        LIMIT #{limit}
     </select>
 
     <!-- 待审核列表固定过滤 status=0，并提供后台审核常用筛选条件。 -->

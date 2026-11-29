@@ -1,11 +1,13 @@
 package com.john.campus.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import com.john.campus.dto.SearchResourceQueryDTO;
 import com.john.campus.dto.HotSearchKeywordRankingQueryDTO;
 import com.john.campus.entity.Resource;
+import com.john.campus.exception.BusinessException;
 import com.john.campus.mapper.ResourceMapper;
 import com.john.campus.search.ElasticsearchIndex;
 import com.john.campus.search.ElasticsearchIndex.Hit;
@@ -24,6 +26,38 @@ import org.springframework.data.redis.core.ZSetOperations;
 
 /** 用共享内存分数验证真实写后读与自然周期隔离，旧桶保留以防止假阳性。 */
 class SearchServiceImplTest {
+    @Test
+    @SuppressWarnings("unchecked")
+    void suggestionsShouldTrimDeduplicateAndNeverSplitAUnicodeCharacter() {
+        ResourceMapper mapper = mock(ResourceMapper.class);
+        ObjectProvider<StringRedisTemplate> provider = mock(ObjectProvider.class);
+        ElasticsearchIndex index = mock(ElasticsearchIndex.class);
+        SearchService service = new SearchServiceImpl(mapper, provider, Clock.systemUTC(), index);
+        String truncated = "算法" + "甲".repeat(97);
+        when(mapper.selectPublicSearchSuggestions("算法%", 20)).thenReturn(List.of(
+                truncated + "😀后缀", truncated + "😀其他", "算法课程"));
+
+        assertThat(service.suggestPublicResources("　算法　", 20)).containsExactly(truncated, "算法课程");
+        verifyNoInteractions(provider, index);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void invalidSuggestionParametersShouldFailBeforeReadingAnyBackend() {
+        ResourceMapper mapper = mock(ResourceMapper.class);
+        ObjectProvider<StringRedisTemplate> provider = mock(ObjectProvider.class);
+        ElasticsearchIndex index = mock(ElasticsearchIndex.class);
+        SearchService service = new SearchServiceImpl(mapper, provider, Clock.systemUTC(), index);
+
+        assertThatThrownBy(() -> service.suggestPublicResources(null, 10)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.suggestPublicResources("😀", 10)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.suggestPublicResources("😀".repeat(51), 10))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.suggestPublicResources("算法", 0)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.suggestPublicResources("算法", 21)).isInstanceOf(BusinessException.class);
+        verifyNoInteractions(mapper, provider, index);
+    }
+
     @Test
     @SuppressWarnings("unchecked")
     void fullTextShouldFilterCurrentStatusAndRevisionBeforeCountingAndPaginating() {

@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { getHotResources, getHotSearchKeywords } from '../api/rankings'
+import SearchKeywordInput from '../components/SearchKeywordInput.vue'
 import type {
   HotResourceRankingItem,
   HotSearchKeywordRankingItem,
@@ -94,7 +95,13 @@ onMounted(() => {
         <p class="home-hero__description">汇集课程笔记、复习提纲与学习资料，在审核后公开共享，通过检索与实时热榜快速找到所需内容。</p>
 
         <form class="home-hero__search" role="search" aria-label="站内资料搜索" @submit.prevent="submitSearch">
-          <el-input v-model="searchKeyword" size="large" placeholder="搜索课程、资料标题或关键词" clearable aria-label="搜索课程、资料标题或关键词" />
+          <SearchKeywordInput
+            v-model="searchKeyword"
+            size="large"
+            placeholder="搜索课程、资料标题或关键词"
+            label="搜索课程、资料标题或关键词"
+            @submit="submitSearch"
+          />
           <button class="home-hero__search-action" type="submit">搜索资料</button>
         </form>
 

@@ -14,6 +14,7 @@ vi.mock('../api/rankings', () => ({
   getHotResources,
   getHotSearchKeywords,
 }))
+vi.mock('../api/search', () => ({ getSearchSuggestions: vi.fn().mockResolvedValue([]) }))
 
 const RouterLinkStub = defineComponent({
   name: 'RouterLink',

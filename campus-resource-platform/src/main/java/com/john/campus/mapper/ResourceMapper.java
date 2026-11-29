@@ -105,6 +105,8 @@ public interface ResourceMapper {
             @Param("resourceType") Integer resourceType,
             @Param("tag") String tag);
 
+    List<String> selectPublicSearchSuggestions(@Param("pattern") String pattern, @Param("limit") int limit);
+
     /**
      * 查询待审核资料列表，固定只返回 PENDING_REVIEW 状态并支持后台筛选。
      */

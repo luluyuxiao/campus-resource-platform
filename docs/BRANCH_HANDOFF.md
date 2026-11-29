@@ -1,5 +1,10 @@
 # 分支交接记录
 
+## 2026-11-29 搜索建议与自动补全
+
+- 存量库执行 `20261129_search_suggestions.sql`，增加状态加标题、状态加课程两个索引。无需刷新 Elasticsearch 或启动额外服务。回退应用可保留新增索引。 [配置与回退](campushub/FULL_TEXT_SEARCH.md#搜索建议与自动补全)
+- 隔离验收覆盖冻结索引、审核及撤回、两处前端入口和 10,000 条样本的 MySQL 执行计划。后端 363 项、前端 129 项通过。 [验收](campushub/TEST_REPORT.md#搜索建议与自动补全验收)
+
 ## 2026-11-29 公开资料全文检索
 
 - 启用前执行 `20261129_resource_search.sql`，加载搜索与 RabbitMQ Compose，并设置 `APP_FULL_TEXT_ENABLED=true`。保持所有实例的索引别名和开关一致。关闭开关可回退到原 MySQL 搜索，资料与索引任务表继续保留。 [部署与恢复](campushub/FULL_TEXT_SEARCH.md)

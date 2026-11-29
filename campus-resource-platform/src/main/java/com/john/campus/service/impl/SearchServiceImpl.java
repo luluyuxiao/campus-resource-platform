@@ -18,6 +18,7 @@ import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Date;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -44,6 +45,7 @@ public class SearchServiceImpl implements SearchService {
      * 搜索参数长度限制与 DTO、数据库字段和当前搜索设计保持一致。
      */
     private static final int MAX_KEYWORD_LENGTH = 100;
+    private static final int MAX_SUGGESTIONS = 20;
     private static final int MAX_COURSE_NAME_LENGTH = 100;
     private static final int MAX_TAG_LENGTH = 20;
     private static final int DEFAULT_PAGE_NO = 1;
@@ -82,6 +84,28 @@ public class SearchServiceImpl implements SearchService {
             ObjectProvider<StringRedisTemplate> stringRedisTemplateProvider,
             ObjectProvider<ElasticsearchIndex> fullText) {
         this(resourceMapper, stringRedisTemplateProvider, Clock.systemUTC(), fullText.getIfAvailable());
+    }
+
+    @Override
+    public List<String> suggestPublicResources(String prefix, int limit) {
+        String value = prefix == null ? "" : prefix.strip();
+        if (value.length() > MAX_KEYWORD_LENGTH || value.codePointCount(0, value.length()) < 2) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "建议前缀至少包含 2 个字符，且长度不能超过 100");
+        }
+        if (limit < 1 || limit > MAX_SUGGESTIONS) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "建议条数必须在 1 到 20 之间");
+        }
+
+        String pattern = value.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+        // 建议中的文字以当前公开资料为准，选中后可直接提交到普通搜索接口。
+        LinkedHashSet<String> suggestions = new LinkedHashSet<>();
+        for (String candidate : resourceMapper.selectPublicSearchSuggestions(pattern, limit)) {
+            int end = Math.min(candidate.length(), MAX_KEYWORD_LENGTH);
+            if (end > 0 && Character.isHighSurrogate(candidate.charAt(end - 1))) end--;
+            String suggestion = candidate.substring(0, end).stripTrailing();
+            if (StringUtils.hasText(suggestion)) suggestions.add(suggestion);
+        }
+        return List.copyOf(suggestions);
     }
 
     /** 测试使用固定时钟覆盖上海自然周期边界。 */

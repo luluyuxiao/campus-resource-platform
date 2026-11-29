@@ -33,6 +33,7 @@ import com.john.campus.service.impl.AuditServiceImpl;
 import com.john.campus.service.impl.FavoriteServiceImpl;
 import com.john.campus.service.impl.RankingServiceImpl;
 import com.john.campus.service.impl.ResourceServiceImpl;
+import com.john.campus.service.impl.SearchServiceImpl;
 import com.john.campus.vo.AuditRecordVO;
 import com.john.campus.vo.AuditResultVO;
 import com.john.campus.vo.PendingReviewResourceVO;
@@ -75,7 +76,8 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @MybatisTest
 @Import({MyBatisConfig.class, AdminAuthorization.class, AuditServiceImpl.class, RankingServiceImpl.class,
-        ResourceServiceImpl.class, FavoriteServiceImpl.class, AuditServiceDatabaseIntegrationTest.NotificationFixture.class})
+        ResourceServiceImpl.class, FavoriteServiceImpl.class, SearchServiceImpl.class,
+        AuditServiceDatabaseIntegrationTest.NotificationFixture.class})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @TestPropertySource(properties = {
         "spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver",
@@ -123,6 +125,9 @@ class AuditServiceDatabaseIntegrationTest {
 
     @Autowired
     private FavoriteService favoriteService;
+
+    @Autowired
+    private SearchService searchService;
 
     /**
      * 数据库集成测试只验证 MyBatis 与事务，不读取真实磁盘文件。
@@ -234,6 +239,54 @@ class AuditServiceDatabaseIntegrationTest {
     private LocalDateTime searchRetryAt(long resourceId) {
         return jdbcTemplate.queryForObject("SELECT next_attempt_at FROM resource_search_job WHERE resource_id = ?",
                 LocalDateTime.class, resourceId);
+    }
+
+    @Test
+    void searchSuggestionsShouldOnlyReturnApprovedTitlesAndCourses() {
+        insertSuggestionResource(300L, Resource.STATUS_PENDING_REVIEW, "算法 1 待审标题", "算法 1 待审课程");
+        insertSuggestionResource(301L, Resource.STATUS_REJECTED, "算法 2 拒绝标题", "算法 2 拒绝课程");
+        insertSuggestionResource(302L, Resource.STATUS_OFFLINE, "算法 3 下架标题", "算法 3 下架课程");
+        insertSuggestionResource(303L, Resource.STATUS_DELETED, "算法 4 删除标题", "算法 4 删除课程");
+        insertSuggestionResource(304L, Resource.STATUS_APPROVED, "算法 5 公开标题", "算法 5 公开课程");
+
+        assertThat(searchService.suggestPublicResources("算法", 10))
+                .containsExactlyInAnyOrder("算法 5 公开标题", "算法 5 公开课程");
+    }
+
+    @Test
+    void searchSuggestionsShouldMatchLiteralWildcardsAndSortUniqueTitleAndCourseValuesBeforeLimiting() {
+        insertSuggestionResource(300L, Resource.STATUS_APPROVED, "课!%_03", "课!%_02");
+        insertSuggestionResource(301L, Resource.STATUS_APPROVED, "课!%_02", "课!%_01");
+        insertSuggestionResource(302L, Resource.STATUS_APPROVED, "课!AB00", "课AB00");
+
+        assertThat(searchService.suggestPublicResources(" 课!%_ ", 10))
+                .containsExactly("课!%_01", "课!%_02", "课!%_03");
+        assertThat(searchService.suggestPublicResources("课!%_", 2)).containsExactly("课!%_01", "课!%_02");
+    }
+
+    @Test
+    void searchSuggestionsShouldDisappearAsSoonAsApprovedResourceReturnsToReviewOrGoesOffline() {
+        insertLifecycleFixture();
+        mockAdmin();
+        auditService.approve(100L, new AuditApproveDTO());
+        assertThat(searchService.suggestPublicResources("初次", 10)).containsExactly("初次提交");
+
+        mockStudent();
+        resourceService.updateMyResource(100L, lifecycleUpdate(1L));
+        assertThat(searchService.suggestPublicResources("初次", 10)).isEmpty();
+        assertThat(searchService.suggestPublicResources("修订", 10)).isEmpty();
+
+        mockAdmin();
+        AuditApproveDTO approve = new AuditApproveDTO();
+        approve.setRevision(2L);
+        auditService.approve(100L, approve);
+        assertThat(searchService.suggestPublicResources("修订", 10)).containsExactly("修订后的资料");
+        ResourceOfflineDTO offline = new ResourceOfflineDTO();
+        offline.setOfflineReason("公开权限变更");
+        offline.setRevision(3L);
+        auditService.offline(100L, offline);
+        assertThat(searchService.suggestPublicResources("修订", 10)).isEmpty();
+        assertThat(searchService.suggestPublicResources("计算", 10)).isEmpty();
     }
 
     @Test
@@ -556,6 +609,7 @@ class AuditServiceDatabaseIntegrationTest {
         auditService.approve(100L, approve);
         assertThat(auditService.listAuditRecords(100L)).hasSize(2);
         assertThat(resourceService.getPublicDetail(100L).title()).isEqualTo("修订后的资料");
+        assertThat(searchService.suggestPublicResources("修订", 10)).containsExactly("修订后的资料");
         ResourceOfflineDTO staleOffline = new ResourceOfflineDTO();
         staleOffline.setOfflineReason("旧页面决策");
         assertConflict(() -> auditService.offline(100L, staleOffline));
@@ -567,6 +621,7 @@ class AuditServiceDatabaseIntegrationTest {
         assertThat(resourceMapper.selectById(100L).getRevision()).isEqualTo(4L);
         assertThat(resourceMapper.countActiveByUploaderAndFileId(STUDENT_USER_ID, 200L)).isZero();
         assertConflict(() -> resourceService.getPublicDetail(100L));
+        assertThat(searchService.suggestPublicResources("修订", 10)).isEmpty();
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM file_info", Integer.class)).isEqualTo(1);
     }
 
@@ -660,6 +715,13 @@ class AuditServiceDatabaseIntegrationTest {
                 STUDENT_USER_ID);
         insertResource(100L, STUDENT_USER_ID, 200L, Resource.STATUS_PENDING_REVIEW,
                 "初次提交", Resource.TYPE_NOTE, LocalDateTime.now());
+    }
+
+    private void insertSuggestionResource(long id, int status, String title, String courseName) {
+        jdbcTemplate.update("""
+                INSERT INTO `resource` (id, title, category_id, course_name, file_id, uploader_id, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """, id, title, CATEGORY_ID, courseName, id + 1000, STUDENT_USER_ID, status);
     }
 
     private ResourceUpdateDTO lifecycleUpdate(long revision) {

@@ -6,3 +6,7 @@ import { request } from '../utils/request'
 export function searchResources(params: SearchResourceQuery): Promise<PageResult<SearchResourceItem>> {
   return request.get<PageResult<SearchResourceItem>>('/search/resources', { params })
 }
+
+export function getSearchSuggestions(prefix: string, signal: AbortSignal): Promise<string[]> {
+  return request.get('/search/suggestions', { params: { prefix }, signal, timeout: 2_000 })
+}

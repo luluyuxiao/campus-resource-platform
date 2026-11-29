@@ -195,6 +195,8 @@ CREATE TABLE IF NOT EXISTS `resource` (
   KEY `idx_resource_category_status` (`category_id`, `status`, `created_at`),
   KEY `idx_resource_uploader_status` (`uploader_id`, `status`, `created_at`),
   KEY `idx_resource_course_status` (`course_name`, `status`),
+  KEY `idx_resource_status_title` (`status`, `title`),
+  KEY `idx_resource_status_course` (`status`, `course_name`),
   KEY `idx_resource_file` (`file_id`),
   KEY `idx_resource_hot` (`status`, `hot_score`, `download_count`),
   CONSTRAINT `chk_resource_type` CHECK (`resource_type` IN (1, 2, 3, 4, 5, 99)),

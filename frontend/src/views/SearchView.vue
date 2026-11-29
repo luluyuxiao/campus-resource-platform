@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 import { getCategories } from '../api/categories'
 import { searchResources } from '../api/search'
 import ResourcePreviewDialog from '../components/ResourcePreviewDialog.vue'
+import SearchKeywordInput from '../components/SearchKeywordInput.vue'
 import { session } from '../state/session'
 import type { PageResult } from '../types/api'
 import type { CategoryItem } from '../types/category'
@@ -32,6 +33,7 @@ const preview = ref<ResourcePreviewTarget | null>(null)
 const previewLabel = computed(() => session.isLoggedIn.value ? '预览' : '登录后预览')
 type PublicSearchQuery = Omit<SearchResourceQuery, 'metadataOnly'>
 let displayedQuery: PublicSearchQuery | undefined
+let searchRequest = 0
 
 watch(() => route.fullPath, () => { preview.value = null })
 
@@ -101,17 +103,22 @@ async function loadCategories() {
 }
 
 async function loadResources() {
+  const currentRequest = ++searchRequest
   loading.value = true
   searchError.value = ''
 
   try {
     const query = buildQuery()
-    results.value = await searchResources(query)
+    const result = await searchResources(query)
+    if (currentRequest !== searchRequest) return
+    results.value = result
     displayedQuery = { ...query, pageNo: results.value.pageNo }
   } catch (error) {
-    searchError.value = error instanceof Error ? error.message : '资料搜索失败'
+    if (currentRequest === searchRequest) {
+      searchError.value = error instanceof Error ? error.message : '资料搜索失败'
+    }
   } finally {
-    loading.value = false
+    if (currentRequest === searchRequest) loading.value = false
   }
 }
 
@@ -190,7 +197,12 @@ onMounted(() => {
         <el-row :gutter="16">
           <el-col :xs="24" :sm="12" :lg="8">
             <el-form-item label="关键词">
-              <el-input v-model="filters.keyword" placeholder="标题、课程、标签或文档正文" clearable @keyup.enter="submitSearch" />
+              <SearchKeywordInput
+                :model-value="filters.keyword ?? ''"
+                placeholder="标题、课程、标签或文档正文"
+                @update:model-value="filters.keyword = $event"
+                @submit="submitSearch"
+              />
             </el-form-item>
           </el-col>
           <el-col :xs="24" :sm="12" :lg="8">
