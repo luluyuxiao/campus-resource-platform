@@ -30,6 +30,7 @@ const isAdmin = computed(() => session.currentUser.value?.role === 2)
 
       <nav class="default-layout__account" aria-label="用户导航">
         <template v-if="isLoggedIn">
+          <RouterLink class="header-link" to="/me/notifications">消息中心</RouterLink>
           <RouterLink class="header-link" to="/me/profile">个人信息</RouterLink>
           <RouterLink v-if="isAdmin" class="header-link header-link--accent" to="/admin/reviews">管理员入口</RouterLink>
         </template>

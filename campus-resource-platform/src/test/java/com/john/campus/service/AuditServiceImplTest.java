@@ -17,6 +17,7 @@ import com.john.campus.mapper.FileInfoMapper;
 import com.john.campus.mapper.ResourceMapper;
 import com.john.campus.mapper.UserMapper;
 import com.john.campus.service.impl.AdminAuthorization;
+import com.john.campus.service.impl.AuditNotificationService;
 import com.john.campus.service.impl.AuditServiceImpl;
 import java.io.ByteArrayInputStream;
 import org.junit.jupiter.api.AfterEach;
@@ -53,6 +54,8 @@ class AuditServiceImplTest {
     private ResourceDetailCacheService resourceDetailCacheService;
     @Mock
     private ObjectProvider<ResourceDetailCacheService> resourceDetailCacheServiceProvider;
+    @Mock
+    private ObjectProvider<AuditNotificationService> notificationServiceProvider;
 
     private AuditService auditService;
 
@@ -68,7 +71,8 @@ class AuditServiceImplTest {
                 fileStorageService,
                 fileAvailabilityService,
                 rankingService,
-                resourceDetailCacheServiceProvider);
+                resourceDetailCacheServiceProvider,
+                notificationServiceProvider);
         UserContextHolder.set(new LoginUser(90001L, 2, "audit-heat-test-jti"));
     }
 

@@ -13,6 +13,7 @@
         <RouterLink class="admin-nav-link" to="/admin/reviews"><span aria-hidden="true">审</span>审核管理</RouterLink>
         <RouterLink class="admin-nav-link" to="/admin/resources"><span aria-hidden="true">资</span>发布资料</RouterLink>
         <RouterLink class="admin-nav-link" to="/admin/rankings"><span aria-hidden="true">榜</span>排行榜运维</RouterLink>
+        <RouterLink class="admin-nav-link" to="/admin/notifications"><span aria-hidden="true">信</span>通知补发</RouterLink>
       </nav>
 
       <div class="admin-layout__sidebar-footer">

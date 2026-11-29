@@ -58,6 +58,12 @@ export const routes: RouteRecordRaw[] = [
         meta: { requiresAuth: true },
       },
       {
+        path: 'me/notifications',
+        name: 'my-notifications',
+        component: () => import('../views/user/NotificationsView.vue'),
+        meta: { requiresAuth: true },
+      },
+      {
         path: 'search',
         name: 'search',
         component: SearchView,
@@ -95,6 +101,11 @@ export const routes: RouteRecordRaw[] = [
         path: 'rankings',
         name: 'admin-rankings',
         component: () => import('../views/admin/RankingManagementView.vue'),
+      },
+      {
+        path: 'notifications',
+        name: 'admin-notifications',
+        component: () => import('../views/admin/NotificationDeliveryView.vue'),
       },
     ],
   },

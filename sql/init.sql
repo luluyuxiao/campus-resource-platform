@@ -266,3 +266,29 @@ CREATE TABLE IF NOT EXISTS `audit_record` (
   CONSTRAINT `chk_audit_before_status` CHECK (`before_status` IN (0, 1, 2, 3, 4)),
   CONSTRAINT `chk_audit_after_status` CHECK (`after_status` IN (0, 1, 2, 3, 4))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='审核记录表';
+
+CREATE TABLE IF NOT EXISTS audit_notification (
+  id BIGINT NOT NULL COMMENT '审核流水 ID',
+  recipient_id BIGINT NOT NULL,
+  resource_id BIGINT NOT NULL,
+  resource_revision BIGINT NOT NULL,
+  resource_title VARCHAR(150) NOT NULL,
+  action_type TINYINT NOT NULL,
+  audit_reason VARCHAR(500) DEFAULT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  delivered_at DATETIME(3) DEFAULT NULL,
+  read_at DATETIME(3) DEFAULT NULL,
+  delivery_state TINYINT NOT NULL DEFAULT 0 COMMENT '0待投递 1已到达 2死信',
+  attempts INT NOT NULL DEFAULT 0,
+  next_attempt_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  claim_token CHAR(36) DEFAULT NULL,
+  last_error VARCHAR(40) DEFAULT NULL,
+  last_replayed_at DATETIME(3) DEFAULT NULL,
+  last_replayed_by BIGINT DEFAULT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_audit_notification_revision (resource_id, resource_revision),
+  KEY idx_audit_notification_delivery (delivery_state, next_attempt_at, id),
+  KEY idx_audit_notification_inbox (recipient_id, delivery_state, id),
+  CONSTRAINT chk_audit_notification_action CHECK (action_type IN (1, 2, 3)),
+  CONSTRAINT chk_audit_notification_state CHECK (delivery_state IN (0, 1, 2))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

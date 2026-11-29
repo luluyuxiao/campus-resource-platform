@@ -1773,6 +1773,19 @@ Redis 未装配或读取异常时，日/周/月返回空列表，不用历史总
 - 管理员查看用户上传统计：`GET /api/v1/admin/users/{userId}/upload-statistics`
 - Elasticsearch 高亮搜索：保持 `GET /api/v1/search/resources` 不变，在响应中增加 `highlights`
 - RocketMQ 事件查询：`GET /api/v1/admin/events/resource-events`
+## 审核通知
+
+以下接口均需要登录。补发接口另校验账号当前的管理员角色及启用状态。
+
+| 方法和路径 | 参数与行为 |
+| --- | --- |
+| `GET /api/v1/users/me/notifications` | `beforeId` 可选，`limit` 默认为 20，范围 1–100。返回 `{ enabled, messages }`，消息按审核事件 ID 倒序排列。 |
+| `PUT /api/v1/users/me/notifications/{id}/read` | 仅更新当前收件人的已交付通知，重复请求保留首次阅读时间。 |
+| `GET /api/v1/admin/notifications/dead-letters` | 使用相同分页参数，返回等待人工重放的业务死信。 |
+| `POST /api/v1/admin/notifications/dead-letters/{id}/replay` | 用原事件重新排队，数据库记下操作人及操作时间。 |
+
+收件箱的 `actionType` 取值 1 通过、2 拒绝、3 下架。消息包括审核时的 `resourceTitle` 和 `resourceRevision`。拒绝和下架时返回用户可见原因。 [配置与回退](../campushub/AUDIT_NOTIFICATIONS.md)
+
 ## 补充：管理员读取待审核文件
 
 ### GET `/api/v1/admin/resources/{resourceId}/review-file`

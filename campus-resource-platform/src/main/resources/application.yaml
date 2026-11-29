@@ -31,6 +31,27 @@ spring:
       connect-timeout: ${REDIS_CONNECT_TIMEOUT:2s}
       timeout: ${REDIS_COMMAND_TIMEOUT:2s}
 
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
+    virtual-host: ${RABBITMQ_VHOST:/}
+    connection-timeout: 3s
+    cache:
+      channel:
+        checkout-timeout: 3s
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
+    listener:
+      simple:
+        acknowledge-mode: auto
+        default-requeue-rejected: false
+        missing-queues-fatal: false
+        prefetch: 10
+
   servlet:
     multipart:
       max-file-size: ${APP_UPLOAD_MAX_FILE_SIZE:50MB}
@@ -53,6 +74,9 @@ mybatis:
     map-underscore-to-camel-case: true
 
 app:
+  audit-notifications:
+    mode: ${APP_AUDIT_NOTIFICATIONS_MODE:off}
+    poll-delay-ms: ${APP_AUDIT_NOTIFICATIONS_POLL_DELAY_MS:3000}
   jwt:
     # JWT 密钥属于必填安全配置；缺失、过短或仍使用历史公开默认值时，应用会在启动阶段拒绝运行。
     secret: ${JWT_SECRET:}

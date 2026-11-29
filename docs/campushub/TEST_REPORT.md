@@ -99,6 +99,21 @@
 
 临时榜由下一次执行清理。若 Redis 已执行替换但响应丢失，客户端只能确认请求失败，运维日志记为完成状态未确认。
 
+## 审核通知异步验收
+
+使用独立 MySQL Schema、Redis、ARM64 RabbitMQ 4.4.1 容器和打包的 Spring Boot。对新增表使用旧版初始化加迁移，预置分类记录完整保留。
+
+| 验证 | 实际结果 |
+| --- | --- |
+| `mvn clean verify` | 344 项通过，0 失败、错误或跳过。注入通知唯一键冲突，资料状态和审核流水一并回滚。验证审核版本快照和收件人隔离。 |
+| `npm run test:unit`、`npm run build` | 125 项通过，生产构建成功。换账号立即隐藏旧消息并取消请求，即使旧响应晚到也无法写回。Vite 仍有包体积提示。 |
+| `docker compose config --quiet` | 基础、MinIO 和 RabbitMQ 三份配置合并通过。 |
+| RabbitMQ 中断、恢复和冷启动 | Broker 停止时审核照常提交，并留下待投递事件。Broker 恢复后消息自动送达。独立验证：默认 `off` 从未迁移的库启动；启用后在 Broker 已停止的条件下启动并成功登记审核通知。 |
+| 消费幂等与死信 | 相同事件额外投递三次仍只有一条通知。无效消息进入 Broker 诊断死信。撤掉绑定时发布端记录未确认，重建绑定后自动补投。把隔离记录推进到最终尝试上限后，管理员可在应用中重放。旧管理员令牌降权后被拒。 |
+| 浏览器 | 真实登录后看到四条审核通知和可见原因。标记已读后，同一条通知保留，未读标识消失。 |
+
+确认响应丢失后的客户端宕机由租约与事件幂等设计覆盖。本次故障实验验证路由返回、Broker 离线、重复投递与人工重放，尚无精确截断 ACK 的生产式故障实验。 [启用、回退与许可](AUDIT_NOTIFICATIONS.md)
+
 ## 详情缓存版本补偿
 
 - 修复前，`ResourceServiceImplCacheTest#reapprovalShouldNeverWriteSnapshotOutsideTheSharedCacheLock` 的红测因 `ResourceServiceImpl.java:258` 在锁外回填而失败。修复后，公开详情的完整查询经缓存服务同一把锁协调。

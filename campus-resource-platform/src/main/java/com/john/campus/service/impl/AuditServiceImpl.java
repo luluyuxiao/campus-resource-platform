@@ -82,6 +82,7 @@ public class AuditServiceImpl implements AuditService {
      * 审核状态提交后失效公开详情缓存，未装配缓存组件的切片测试保持原有行为。
      */
     private final ResourceDetailCacheService resourceDetailCacheService;
+    private final AuditNotificationService auditNotifications;
 
     public AuditServiceImpl(
             AdminAuthorization adminAuthorization,
@@ -91,7 +92,8 @@ public class AuditServiceImpl implements AuditService {
             FileStorageService fileStorageService,
             FileAvailabilityService fileAvailabilityService,
             RankingService rankingService,
-            ObjectProvider<ResourceDetailCacheService> resourceDetailCacheServiceProvider) {
+            ObjectProvider<ResourceDetailCacheService> resourceDetailCacheServiceProvider,
+            ObjectProvider<AuditNotificationService> auditNotificationsProvider) {
         this.adminAuthorization = adminAuthorization;
         this.resourceMapper = resourceMapper;
         this.auditRecordMapper = auditRecordMapper;
@@ -100,6 +102,7 @@ public class AuditServiceImpl implements AuditService {
         this.fileAvailabilityService = fileAvailabilityService;
         this.rankingService = rankingService;
         this.resourceDetailCacheService = resourceDetailCacheServiceProvider.getIfAvailable();
+        this.auditNotifications = auditNotificationsProvider.getIfAvailable();
     }
 
     /**
@@ -436,6 +439,9 @@ public class AuditServiceImpl implements AuditService {
         auditRecord.setAfterStatus(afterStatus);
         auditRecord.setAuditReason(auditReason);
         auditRecordMapper.insert(auditRecord);
+        if (auditNotifications != null) {
+            auditNotifications.capture(auditRecord.getId());
+        }
         return auditRecord;
     }
 

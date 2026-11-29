@@ -1,5 +1,10 @@
 # 分支交接记录
 
+## 2026-11-29 审核通知与 RabbitMQ
+
+- 审核通知兼容旧库的默认关闭模式。启用前执行 `20261129_audit_notification.sql`，统一升级后台实例，再开放前端导航。停机可切到 MySQL 本地交付，原事件与通知继续保留。 [配置与回退](campushub/AUDIT_NOTIFICATIONS.md)
+- `mvn clean verify` 344 项、`npm run test:unit` 125 项通过，前端构建与 Compose 配置检查通过。 [验收](campushub/TEST_REPORT.md#审核通知异步验收)
+
 ## 2026-11-29 MinIO 分片上传与恢复
 
 - `codex/resumable-uploads` 保留本地普通上传以及已有文件和授权。启用分片前先执行 `20261128_file_upload_session.sql`，再统一开启 MinIO 读写与分片开关。回退可关闭分片写入并保留表和已登记的 MinIO 文件。 [迁移与回退](campushub/OBJECT_STORAGE.md#浏览器分片上传)

@@ -1,0 +1,36 @@
+services:
+  rabbitmq:
+    image: rabbitmq:4.4.1-management-alpine@sha256:ad4bab5e9f3a2651ef2e0533721e5a52864e884e27986c4e02967ebd7e96f387
+    hostname: rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USERNAME:?请为审核通知设置 RabbitMQ 用户名}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?请为审核通知设置 RabbitMQ 密码}
+      RABBITMQ_DEFAULT_VHOST: ${RABBITMQ_VHOST:-campushub}
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      start_period: 40s
+      retries: 6
+    mem_limit: ${RABBITMQ_MEMORY_LIMIT:-512m}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - application
+
+  backend:
+    environment:
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:?请为审核通知设置 RabbitMQ 用户名}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?请为审核通知设置 RabbitMQ 密码}
+      RABBITMQ_VHOST: ${RABBITMQ_VHOST:-campushub}
+
+volumes:
+  rabbitmq_data:

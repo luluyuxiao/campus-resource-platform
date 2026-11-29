@@ -2,6 +2,8 @@ package com.john.campus.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.john.campus.common.ErrorCode;
 import com.john.campus.common.LoginUser;
@@ -17,9 +19,14 @@ import com.john.campus.entity.AuditRecord;
 import com.john.campus.entity.Resource;
 import com.john.campus.entity.User;
 import com.john.campus.exception.BusinessException;
+import com.john.campus.mapper.AuditNotificationMapper;
+import com.john.campus.mapper.AuditNotificationMapper.Message;
 import com.john.campus.mapper.AuditRecordMapper;
 import com.john.campus.mapper.ResourceMapper;
+import com.john.campus.mapper.UserMapper;
 import com.john.campus.service.impl.AdminAuthorization;
+import com.john.campus.service.impl.AuditNotificationRabbit;
+import com.john.campus.service.impl.AuditNotificationService;
 import com.john.campus.service.impl.AuditServiceImpl;
 import com.john.campus.service.impl.FavoriteServiceImpl;
 import com.john.campus.service.impl.RankingServiceImpl;
@@ -27,9 +34,11 @@ import com.john.campus.service.impl.ResourceServiceImpl;
 import com.john.campus.vo.AuditRecordVO;
 import com.john.campus.vo.AuditResultVO;
 import com.john.campus.vo.PendingReviewResourceVO;
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -37,13 +46,22 @@ import java.util.concurrent.TimeUnit;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mybatis.spring.boot.test.autoconfigure.MybatisTest;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.jdbc.Sql;
@@ -55,13 +73,14 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @MybatisTest
 @Import({MyBatisConfig.class, AdminAuthorization.class, AuditServiceImpl.class, RankingServiceImpl.class,
-        ResourceServiceImpl.class, FavoriteServiceImpl.class})
+        ResourceServiceImpl.class, FavoriteServiceImpl.class, AuditServiceDatabaseIntegrationTest.NotificationFixture.class})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @TestPropertySource(properties = {
         "spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver",
         "spring.datasource.url=${MYSQL_TEST_URL:jdbc:mysql://localhost:3306/campus_resource_platform_audit_test?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true&createDatabaseIfNotExist=true}",
         "spring.datasource.username=${MYSQL_TEST_USERNAME:${MYSQL_USERNAME:root}}",
         "spring.datasource.password=${MYSQL_TEST_PASSWORD:${MYSQL_PASSWORD:}}",
+        "app.audit-notifications.mode=local",
         "mybatis.mapper-locations=classpath*:mapper/**/*.xml",
         "mybatis.type-aliases-package=com.john.campus.entity",
         "mybatis.configuration.map-underscore-to-camel-case=true"
@@ -73,6 +92,7 @@ class AuditServiceDatabaseIntegrationTest {
 
     private static final long ADMIN_USER_ID = 90001L;
     private static final long STUDENT_USER_ID = 10001L;
+    private static final long OTHER_STUDENT_USER_ID = 10002L;
     private static final long CATEGORY_ID = 10L;
 
     @Autowired
@@ -83,6 +103,12 @@ class AuditServiceDatabaseIntegrationTest {
 
     @Autowired
     private AuditRecordMapper auditRecordMapper;
+
+    @Autowired
+    private AuditNotificationMapper notificationMapper;
+
+    @Autowired
+    private AuditNotificationService notifications;
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
@@ -111,6 +137,33 @@ class AuditServiceDatabaseIntegrationTest {
         String schema = jdbcTemplate.queryForObject("SELECT DATABASE()", String.class);
         assertThat(schema).as("审核集成测试需要专用 schema")
                 .matches("(campus_resource_platform|campushub_[a-z0-9_]+)_audit_(test|fixture)");
+    }
+
+    @BeforeEach
+    void clearAuditNotifications() {
+        jdbcTemplate.update("DELETE FROM audit_notification");
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class NotificationFixture {
+        @Bean("auditNotificationScheduler")
+        TaskScheduler auditNotificationScheduler() {
+            // 测试显式触发投递，后台调度不会抢先改写组装中的收件箱数据。
+            TaskScheduler scheduler = mock(TaskScheduler.class);
+            when(scheduler.getClock()).thenReturn(Clock.systemUTC());
+            return scheduler;
+        }
+
+        @Bean
+        AuditNotificationService auditNotificationService(JdbcTemplate jdbcTemplate, AuditNotificationMapper mapper,
+                                                          UserMapper users, ObjectProvider<AuditNotificationRabbit> rabbit,
+                                                          @Value("${app.audit-notifications.mode}") String mode) {
+            // 服务在 @PostConstruct 检查表；DDL 必须先执行专用库校验，再进入 Bean 初始化。
+            requireDedicatedAuditTestSchema(jdbcTemplate);
+            new ResourceDatabasePopulator(new ClassPathResource("sql/audit-notification-test-schema.sql"))
+                    .execute(Objects.requireNonNull(jdbcTemplate.getDataSource()));
+            return new AuditNotificationService(mapper, users, rabbit, mode);
+        }
     }
 
     @AfterEach
@@ -309,6 +362,82 @@ class AuditServiceDatabaseIntegrationTest {
         assertThat(resource.getStatus()).isEqualTo(Resource.STATUS_PENDING_REVIEW);
         assertThat(resource.getApprovedAt()).isNull();
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(1) FROM audit_record", Long.class)).isZero();
+    }
+
+    @Test
+    void duplicateNotificationRevisionShouldRollbackResourceAndAuditRecordTogether() {
+        insertLifecycleFixture();
+        jdbcTemplate.update("""
+                INSERT INTO audit_notification
+                    (id, recipient_id, resource_id, resource_revision, resource_title, action_type)
+                VALUES (900, ?, 100, 1, '预置冲突', 1)
+                """, STUDENT_USER_ID);
+        mockAdmin();
+
+        assertThatThrownBy(() -> auditService.approve(100L, new AuditApproveDTO()))
+                .isInstanceOf(DuplicateKeyException.class)
+                .hasMessageContaining("uk_audit_notification_revision");
+
+        Resource resource = resourceMapper.selectById(100L);
+        assertThat(resource.getStatus()).isEqualTo(Resource.STATUS_PENDING_REVIEW);
+        assertThat(resource.getRevision()).isZero();
+        assertThat(resource.getApprovedAt()).isNull();
+        assertThat(auditRecordMapper.selectByResourceId(100L)).isEmpty();
+        assertThat(jdbcTemplate.queryForList("SELECT id FROM audit_notification", Long.class)).containsExactly(900L);
+    }
+
+    @Test
+    void deliveryShouldKeepCapturedRevisionAndTitleAndBeIdempotent() {
+        insertLifecycleFixture();
+        mockAdmin();
+        AuditRejectDTO reject = new AuditRejectDTO();
+        reject.setRevision(0L);
+        reject.setRejectReason("需要补充正文");
+        long eventId = auditService.reject(100L, reject).auditRecordId();
+
+        mockStudent();
+        assertThat(notifications.inbox(null, 10).messages()).isEmpty();
+        assertThat(resourceService.updateMyResource(100L, lifecycleUpdate(1L)).revision()).isEqualTo(2L);
+        assertThat(notificationMapper.deliver(eventId)).isEqualTo(1);
+        assertThat(notificationMapper.deliver(eventId)).isZero();
+
+        assertThat(notifications.inbox(null, 10).messages()).singleElement().satisfies(message -> {
+            assertThat(message.id()).isEqualTo(eventId);
+            assertThat(message.resourceId()).isEqualTo(100L);
+            assertThat(message.resourceRevision()).isEqualTo(1L);
+            assertThat(message.resourceTitle()).isEqualTo("初次提交");
+            assertThat(message.actionType()).isEqualTo(AuditRecord.ACTION_REJECT);
+            assertThat(message.auditReason()).isEqualTo("需要补充正文");
+            assertThat(message.readAt()).isNull();
+        });
+        assertThat(resourceMapper.selectById(100L).getTitle()).isEqualTo("修订后的资料");
+    }
+
+    @Test
+    void inboxAndReadMarkerShouldBeIsolatedByOwner() {
+        insertLifecycleFixture();
+        insertResource(101L, OTHER_STUDENT_USER_ID, 201L, Resource.STATUS_PENDING_REVIEW,
+                "另一位上传者的资料", Resource.TYPE_NOTE, LocalDateTime.now());
+        mockAdmin();
+        long ownerEvent = auditService.approve(100L, new AuditApproveDTO()).auditRecordId();
+        long otherEvent = auditService.approve(101L, new AuditApproveDTO()).auditRecordId();
+        assertThat(notificationMapper.deliver(ownerEvent)).isEqualTo(1);
+        assertThat(notificationMapper.deliver(otherEvent)).isEqualTo(1);
+
+        UserContextHolder.set(new LoginUser(OTHER_STUDENT_USER_ID, User.ROLE_STUDENT, "audit-other-student-jti"));
+        assertThat(notifications.inbox(null, 10).messages()).extracting(Message::id).containsExactly(otherEvent);
+        notifications.markRead(ownerEvent);
+
+        mockStudent();
+        assertThat(notifications.inbox(null, 10).messages()).singleElement().satisfies(message -> {
+            assertThat(message.id()).isEqualTo(ownerEvent);
+            assertThat(message.readAt()).isNull();
+        });
+        notifications.markRead(ownerEvent);
+        LocalDateTime readAt = notifications.inbox(null, 10).messages().get(0).readAt();
+        assertThat(readAt).isNotNull();
+        notifications.markRead(ownerEvent);
+        assertThat(notifications.inbox(null, 10).messages().get(0).readAt()).isEqualTo(readAt);
     }
 
     @Test
