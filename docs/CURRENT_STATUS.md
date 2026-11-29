@@ -1,5 +1,9 @@
 # 当前项目状态
 
+## 全文索引运维（2026-11-29）
+
+- 管理员查看索引积压、重试时间、失败分类及最近 Elasticsearch 探测，可按资料查询和手动提前重试。真实 RabbitMQ 与 Elasticsearch 停机恢复均通过。后端 370 项、前端 133 项通过。 [部署与回退](campushub/SEARCH_INDEX_OPERATIONS.md) · [验收](campushub/TEST_REPORT.md#全文索引运维验收)
+
 ## 搜索建议与自动补全（2026-11-29）
 
 - 首页与搜索页使用同一个补全组件。建议读取 MySQL 当前公开资料的标题和课程。隔离环境验证旧 Elasticsearch 文档保留时建议仍排除不可见资料，ES 停止后建议继续可用。后端 363 项、前端 129 项通过。 [验收](campushub/TEST_REPORT.md#搜索建议与自动补全验收)

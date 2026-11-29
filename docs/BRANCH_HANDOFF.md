@@ -1,5 +1,10 @@
 # 分支交接记录
 
+## 2026-11-29 全文索引运维
+
+- 启用旧库后台前执行 `20261129_search_index_operations.sql`，统一升级索引工作器。老消息在 MySQL 调度到期后按新令牌协议重投，旧程序回退保留新增列。 [迁移与分段恢复](campushub/SEARCH_INDEX_OPERATIONS.md#迁移与回退)
+- 后端 370 项、前端 133 项通过。真实故障涵盖 RabbitMQ 与 Elasticsearch 停机、Elasticsearch 写阻塞、并发补偿冲突以及降权与禁用的旧令牌。 [验收](campushub/TEST_REPORT.md#全文索引运维验收)
+
 ## 2026-11-29 搜索建议与自动补全
 
 - 存量库执行 `20261129_search_suggestions.sql`，增加状态加标题、状态加课程两个索引。无需刷新 Elasticsearch 或启动额外服务。回退应用可保留新增索引。 [配置与回退](campushub/FULL_TEXT_SEARCH.md#搜索建议与自动补全)

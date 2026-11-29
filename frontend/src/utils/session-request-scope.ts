@@ -1,7 +1,7 @@
 import { computed, onBeforeUnmount, watch } from 'vue'
 import { session } from '../state/session'
 
-export function useNotificationSession(clear: () => void, reload: () => void, admin = false) {
+export function useSessionRequestScope(clear: () => void, reload: () => void, admin = false) {
   const allowed = computed(() => {
     const user = session.currentUser.value
     return !session.logoutPending.value && session.isLoggedIn.value && user?.status === 1

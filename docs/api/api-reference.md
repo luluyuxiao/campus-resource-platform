@@ -1789,6 +1789,17 @@ Redis 未装配或读取异常时，日/周/月返回空列表，不用历史总
 
 收件箱的 `actionType` 取值 1 通过、2 拒绝、3 下架。消息包括审核时的 `resourceTitle` 和 `resourceRevision`。拒绝和下架时返回用户可见原因。 [配置与回退](../campushub/AUDIT_NOTIFICATIONS.md)
 
+## 索引运维
+
+以下接口只允许当前账号启用且拥有管理员权限的会话访问。
+
+| 方法和路径 | 参数与行为 |
+| --- | --- |
+| `GET /api/v1/admin/search-index/jobs` | `resourceId` 可选，`limit` 默认 30，范围 1–100。默认返回按下次调度时间排序的未完成任务及积压概要。指定 `resourceId` 时返回单条任务，包括已处理任务，`backlog` 为 `null`。 |
+| `POST /api/v1/admin/search-index/jobs/{resourceId}/retry` | 提交 `revision` 和列表返回的 `retryToken`。接受后将当前等待中的任务提前排队并记录操作者。资料版本、令牌或任务状态变化时返回 HTTP 409 和业务码 `40901`。 |
+
+任务返回资料与索引版本、尝试次数、下次调度时间、最近失败分类和补偿人的 ID。状态包括 `READY`、`WAITING`、`BACKOFF`、`INDEXED`、`STALE`。依赖的连接探测与单条任务失败分开记录。响应禁止缓存。 [运维与回退](../campushub/SEARCH_INDEX_OPERATIONS.md)
+
 ## 补充：管理员读取待审核文件
 
 ### GET `/api/v1/admin/resources/{resourceId}/review-file`

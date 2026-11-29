@@ -23,6 +23,8 @@
 
  [接口与返回字段](../api/api-reference.md) · [测试报告](TEST_REPORT.md)
 
+管理员可查看索引积压、失败分类与探测时间，并对等待中的单条任务提前调度。 [索引运维](SEARCH_INDEX_OPERATIONS.md)
+
 ## 搜索建议与自动补全
 
 首页和搜索页在输入至少两个字符后防抖请求建议，支持点选、方向键与 Enter，Escape 可收起。中文输入法组词期间暂停请求与提交。输入更新、清空、失焦或卸载会取消旧请求，已发出的迟到响应也不会写回。建议服务失败时可以继续手动搜索。 [WAI-ARIA Combobox 模式](https://www.w3.org/WAI/ARIA/apg/patterns/combobox/)

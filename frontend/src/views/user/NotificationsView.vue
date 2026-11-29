@@ -2,7 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { getNotifications, markNotificationRead, notificationPageSize, type AuditNotification } from '../../api/notifications'
 import { formatDateTime } from '../../utils/format'
-import { useNotificationSession } from '../../utils/notification-session'
+import { useSessionRequestScope } from '../../utils/session-request-scope'
 
 const messages = ref<AuditNotification[]>([])
 const enabled = ref(true)
@@ -12,7 +12,7 @@ const readingId = ref<number | null>(null)
 const error = ref('')
 const labels = { 1: '已通过', 2: '未通过', 3: '已下架' } as const
 const variants = { 1: 'success', 2: 'danger', 3: 'warning' } as const
-const requestScope = useNotificationSession(() => {
+const requestScope = useSessionRequestScope(() => {
   messages.value = []
   enabled.value = true
   hasMore.value = false

@@ -2,14 +2,14 @@
 import { onMounted, ref } from 'vue'
 import { getNotificationFailures, notificationPageSize, replayNotification, type NotificationDeliveryFailure } from '../../api/notifications'
 import { formatDateTime } from '../../utils/format'
-import { useNotificationSession } from '../../utils/notification-session'
+import { useSessionRequestScope } from '../../utils/session-request-scope'
 
 const failures = ref<NotificationDeliveryFailure[]>([])
 const loading = ref(false)
 const hasMore = ref(false)
 const retrying = ref<number | null>(null)
 const error = ref('')
-const requestScope = useNotificationSession(() => {
+const requestScope = useSessionRequestScope(() => {
   failures.value = []
   loading.value = false
   hasMore.value = false

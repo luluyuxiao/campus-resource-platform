@@ -107,6 +107,11 @@ export const routes: RouteRecordRaw[] = [
         name: 'admin-notifications',
         component: () => import('../views/admin/NotificationDeliveryView.vue'),
       },
+      {
+        path: 'search-index',
+        name: 'admin-search-index',
+        component: () => import('../views/admin/SearchIndexOperationsView.vue'),
+      },
     ],
   },
   {

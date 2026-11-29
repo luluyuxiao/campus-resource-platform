@@ -27,6 +27,7 @@ class SearchIndexRabbit {
     static final String EXCHANGE = "campushub.search";
     static final String QUEUE = "campushub.search.index";
     static final String DEAD = "campushub.search.index.dead";
+    private static final String ATTEMPT_HEADER = "index-attempt";
 
     private final RabbitTemplate rabbit;
     private final SearchIndexJobs jobs;
@@ -46,11 +47,12 @@ class SearchIndexRabbit {
                 BindingBuilder.bind(dead).to(exchange).with(DEAD));
     }
 
-    void publish(long id, long revision) {
+    void publish(long id, long revision, String token) {
         String key = id + ":" + revision;
         CorrelationData correlation = new CorrelationData(UUID.randomUUID().toString());
         Message message = MessageBuilder.withBody(key.getBytes(StandardCharsets.US_ASCII))
-                .setMessageId(key).setDeliveryMode(MessageDeliveryMode.PERSISTENT).build();
+                .setMessageId(key).setHeader(ATTEMPT_HEADER, token)
+                .setDeliveryMode(MessageDeliveryMode.PERSISTENT).build();
         rabbit.send(EXCHANGE, QUEUE, message, correlation);
         try {
             if (!correlation.getFuture().get(3, TimeUnit.SECONDS).isAck() || correlation.getReturned() != null) {
@@ -79,7 +81,20 @@ class SearchIndexRabbit {
             throw invalidMessage();
         }
         if (id <= 0 || revision < 0 || !key.equals(id + ":" + revision)) throw invalidMessage();
-        jobs.consume(id, revision);
+        Object header = message.getMessageProperties().getHeaders().get(ATTEMPT_HEADER);
+        // 升级前遗留消息没有认领令牌。MySQL 到期后会按新协议重投该任务。
+        if (header == null) return;
+        if (!(header instanceof String token) || !isCanonicalUuid(token)) throw invalidMessage();
+        jobs.consume(id, revision, token);
+    }
+
+    private boolean isCanonicalUuid(String token) {
+        if (token.length() != 36) return false;
+        try {
+            return token.equals(UUID.fromString(token).toString());
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
     }
 
     private AmqpRejectAndDontRequeueException invalidMessage() {

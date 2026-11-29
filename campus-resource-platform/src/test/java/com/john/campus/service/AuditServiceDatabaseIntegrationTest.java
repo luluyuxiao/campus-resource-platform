@@ -26,6 +26,7 @@ import com.john.campus.mapper.ResourceMapper;
 import com.john.campus.mapper.SearchIndexMapper;
 import com.john.campus.mapper.SearchIndexMapper.Job;
 import com.john.campus.mapper.UserMapper;
+import com.john.campus.search.SearchIndexOperations;
 import com.john.campus.service.impl.AdminAuthorization;
 import com.john.campus.service.impl.AuditNotificationRabbit;
 import com.john.campus.service.impl.AuditNotificationService;
@@ -98,6 +99,8 @@ class AuditServiceDatabaseIntegrationTest {
     private static final long STUDENT_USER_ID = 10001L;
     private static final long OTHER_STUDENT_USER_ID = 10002L;
     private static final long CATEGORY_ID = 10L;
+    private static final String OLD_ATTEMPT = "00000000-0000-0000-0000-000000000001";
+    private static final String CURRENT_ATTEMPT = "00000000-0000-0000-0000-000000000002";
 
     @Autowired
     private AuditService auditService;
@@ -113,6 +116,9 @@ class AuditServiceDatabaseIntegrationTest {
 
     @Autowired
     private SearchIndexMapper searchIndexMapper;
+
+    @Autowired
+    private SearchIndexOperations searchIndexOperations;
 
     @Autowired
     private AuditNotificationService notifications;
@@ -162,6 +168,11 @@ class AuditServiceDatabaseIntegrationTest {
 
     @TestConfiguration(proxyBeanMethods = false)
     static class NotificationFixture {
+        @Bean
+        SearchIndexOperations searchIndexOperations(SearchIndexMapper jobs, ResourceMapper resources) {
+            return new SearchIndexOperations(jobs, resources, true);
+        }
+
         @Bean("auditNotificationScheduler")
         TaskScheduler auditNotificationScheduler() {
             // 测试显式触发投递，后台调度不会抢先改写组装中的收件箱数据。
@@ -193,47 +204,130 @@ class AuditServiceDatabaseIntegrationTest {
         long resourceId = 98001L;
         jdbcTemplate.update("DELETE FROM resource_search_job WHERE resource_id = ?", resourceId);
         searchIndexMapper.enqueue(resourceId, 5);
-        assertThat(searchIndexMapper.find(resourceId)).isEqualTo(new Job(resourceId, 5, null, 0));
-        assertThat(searchIndexMapper.claim(new Job(resourceId, 5, null, 0), 3600)).isEqualTo(1);
+        assertThat(searchIndexMapper.find(resourceId)).isEqualTo(new Job(resourceId, 5, null, 0, null));
+        claimSearchAttempt(resourceId, OLD_ATTEMPT);
         LocalDateTime retryAt = searchRetryAt(resourceId);
 
         searchIndexMapper.enqueue(resourceId, 3);
         searchIndexMapper.enqueue(resourceId, 5);
 
-        assertThat(searchIndexMapper.find(resourceId)).isEqualTo(new Job(resourceId, 5, null, 1));
+        assertThat(searchIndexMapper.find(resourceId)).isEqualTo(new Job(resourceId, 5, null, 1, OLD_ATTEMPT));
         assertThat(searchRetryAt(resourceId)).isEqualTo(retryAt);
 
         searchIndexMapper.enqueue(resourceId, 6);
 
-        assertThat(searchIndexMapper.find(resourceId)).isEqualTo(new Job(resourceId, 6, null, 0));
+        assertThat(searchIndexMapper.find(resourceId)).isEqualTo(new Job(resourceId, 6, null, 0, null));
         assertThat(searchRetryAt(resourceId)).isBefore(retryAt);
-        assertThat(searchIndexMapper.due()).contains(new Job(resourceId, 6, null, 0));
+        assertThat(searchIndexMapper.due()).contains(new Job(resourceId, 6, null, 0, null));
     }
 
     @Test
-    void shouldRequireTheCurrentIndexUuidAndResourceRevisionToCompleteAJob() {
+    void shouldRejectStaleAttemptsAndFailuresAfterSuccessfulCompletion() {
         long resourceId = 98002L;
         jdbcTemplate.update("DELETE FROM resource_search_job WHERE resource_id = ?", resourceId);
         jdbcTemplate.update("UPDATE resource_search_generation SET index_uuid = NULL WHERE id = 1");
+        insertSuggestionResource(resourceId, Resource.STATUS_APPROVED, "可检索材料", "可检索课程");
+        jdbcTemplate.update("UPDATE resource SET revision = 7 WHERE id = ?", resourceId);
         assertThat(searchIndexMapper.changeGeneration(null, "search-index-old")).isEqualTo(1);
         searchIndexMapper.enqueue(resourceId, 7);
-        searchIndexMapper.complete(resourceId, 7, "search-index-old");
-        assertThat(searchIndexMapper.find(resourceId)).isEqualTo(new Job(resourceId, 7, 7L, 0));
-        assertThat(searchRetryAt(resourceId)).isNull();
+        claimSearchAttempt(resourceId, OLD_ATTEMPT);
 
         assertThat(searchIndexMapper.changeGeneration("search-index-old", "search-index-new")).isEqualTo(1);
         assertThat(searchIndexMapper.changeGeneration("search-index-old", "search-index-stale")).isZero();
         assertThat(searchIndexMapper.generation()).isEqualTo("search-index-new");
         searchIndexMapper.requeueAll();
-        assertThat(searchIndexMapper.due()).contains(new Job(resourceId, 7, null, 0));
-        searchIndexMapper.complete(resourceId, 7, "search-index-old");
-        searchIndexMapper.complete(resourceId, 6, "search-index-new");
-        assertThat(searchIndexMapper.find(resourceId)).isEqualTo(new Job(resourceId, 7, null, 0));
-        assertThat(searchRetryAt(resourceId)).isNotNull();
+        assertThat(searchIndexMapper.due()).contains(new Job(resourceId, 7, null, 0, null));
+        claimSearchAttempt(resourceId, CURRENT_ATTEMPT);
+        searchIndexMapper.complete(resourceId, 7, "search-index-old", CURRENT_ATTEMPT);
+        searchIndexMapper.complete(resourceId, 6, "search-index-new", CURRENT_ATTEMPT);
+        searchIndexMapper.complete(resourceId, 7, "search-index-new", OLD_ATTEMPT);
+        searchIndexMapper.recordFailure(resourceId, 7, "search-index-old", CURRENT_ATTEMPT, "OLD_INDEX");
+        searchIndexMapper.recordFailure(resourceId, 7, "search-index-new", OLD_ATTEMPT, "OLD_ATTEMPT");
+        assertThat(searchIndexMapper.operationJobs(resourceId, 1)).singleElement().satisfies(job -> {
+            assertThat(job.state()).isEqualTo("WAITING");
+            assertThat(job.failureCode()).isNull();
+            assertThat(job.indexedRevision()).isNull();
+            assertThat(job.retryToken()).isEqualTo(CURRENT_ATTEMPT);
+        });
 
-        searchIndexMapper.complete(resourceId, 7, "search-index-new");
-        assertThat(searchIndexMapper.find(resourceId)).isEqualTo(new Job(resourceId, 7, 7L, 0));
+        searchIndexMapper.recordFailure(resourceId, 7, "search-index-new", CURRENT_ATTEMPT, "EXTRACTION_FAILED");
+        assertThat(searchIndexMapper.operationJobs(resourceId, 1)).singleElement().satisfies(job -> {
+            assertThat(job.state()).isEqualTo("BACKOFF");
+            assertThat(job.failureCode()).isEqualTo("EXTRACTION_FAILED");
+            assertThat(job.failedAt()).isNotNull();
+        });
+        searchIndexMapper.complete(resourceId, 7, "search-index-new", CURRENT_ATTEMPT);
+        searchIndexMapper.recordFailure(resourceId, 7, "search-index-new", CURRENT_ATTEMPT, "LATE_FAILURE");
+        assertThat(searchIndexMapper.find(resourceId)).isEqualTo(new Job(resourceId, 7, 7L, 1, null));
+        assertThat(searchIndexMapper.operationJobs(resourceId, 1)).singleElement().satisfies(job -> {
+            assertThat(job.state()).isEqualTo("INDEXED");
+            assertThat(job.failureCode()).isNull();
+            assertThat(job.failedAt()).isNull();
+        });
         assertThat(searchRetryAt(resourceId)).isNull();
+    }
+
+    @Test
+    void shouldCompleteOriginalDeliveryAfterAnAutomaticRedispatch() {
+        long resourceId = 98004L;
+        jdbcTemplate.update("DELETE FROM resource_search_job WHERE resource_id = ?", resourceId);
+        jdbcTemplate.update("UPDATE resource_search_generation SET index_uuid = 'retry-index' WHERE id = 1");
+        searchIndexMapper.enqueue(resourceId, 7);
+        claimSearchAttempt(resourceId, CURRENT_ATTEMPT);
+        Job originalDelivery = searchIndexMapper.find(resourceId);
+        jdbcTemplate.update("""
+                UPDATE resource_search_job SET next_attempt_at = CURRENT_TIMESTAMP(3) WHERE resource_id = ?
+                """, resourceId);
+
+        assertThat(searchIndexMapper.claim(originalDelivery, 3600, originalDelivery.attemptToken())).isEqualTo(1);
+        assertThat(searchIndexMapper.find(resourceId)).isEqualTo(new Job(resourceId, 7, null, 2, CURRENT_ATTEMPT));
+        searchIndexMapper.complete(resourceId, originalDelivery.revision(), "retry-index",
+                originalDelivery.attemptToken());
+
+        assertThat(searchIndexMapper.find(resourceId)).isEqualTo(new Job(resourceId, 7, 7L, 2, null));
+        assertThat(searchRetryAt(resourceId)).isNull();
+    }
+
+    @Test
+    void shouldAllowOnlyOneConcurrentAdminToUseTheSameRetryTokenAndPersistThatActor() throws Exception {
+        long resourceId = 98003L;
+        jdbcTemplate.update("DELETE FROM resource_search_job WHERE resource_id = ?", resourceId);
+        insertSuggestionResource(resourceId, Resource.STATUS_APPROVED, "补偿材料", "补偿课程");
+        searchIndexMapper.enqueue(resourceId, 0);
+        claimSearchAttempt(resourceId, CURRENT_ATTEMPT);
+        Job oldSnapshot = searchIndexMapper.find(resourceId);
+        LocalDateTime scheduled = searchRetryAt(resourceId);
+        var begin = new CountDownLatch(1);
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<Boolean> first = pool.submit(() -> {
+                assertThat(begin.await(5, TimeUnit.SECONDS)).isTrue();
+                return searchIndexOperations.retry(resourceId, 0, CURRENT_ATTEMPT, 100L);
+            });
+            Future<Boolean> second = pool.submit(() -> {
+                assertThat(begin.await(5, TimeUnit.SECONDS)).isTrue();
+                return searchIndexOperations.retry(resourceId, 0, CURRENT_ATTEMPT, 101L);
+            });
+            begin.countDown();
+            boolean firstSucceeded = first.get(5, TimeUnit.SECONDS);
+            assertThat(second.get(5, TimeUnit.SECONDS)).isEqualTo(!firstSucceeded);
+            assertThat(searchIndexMapper.find(resourceId)).isEqualTo(
+                    new Job(resourceId, oldSnapshot.revision(), null, oldSnapshot.attempts(), null));
+            assertThat(searchIndexMapper.claim(oldSnapshot, 3600, CURRENT_ATTEMPT)).isZero();
+            assertThat(searchIndexMapper.operationJobs(resourceId, 1)).singleElement().satisfies(job -> {
+                assertThat(job.state()).isEqualTo("READY");
+                assertThat(job.retryToken()).isNull();
+                assertThat(job.nextAttemptAt()).isBefore(scheduled);
+                assertThat(job.lastRetriedAt()).isEqualTo(job.nextAttemptAt());
+                assertThat(job.lastRetriedBy()).isEqualTo(firstSucceeded ? 100L : 101L);
+            });
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private void claimSearchAttempt(long resourceId, String token) {
+        assertThat(searchIndexMapper.claim(searchIndexMapper.find(resourceId), 3600, token)).isEqualTo(1);
     }
 
     private LocalDateTime searchRetryAt(long resourceId) {

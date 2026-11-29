@@ -10,6 +10,7 @@ import com.john.campus.mapper.SearchIndexMapper.Version;
 import jakarta.annotation.PostConstruct;
 import java.util.List;
 import java.util.Objects;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -46,7 +47,7 @@ public class SearchIndexJobs {
     @PostConstruct
     void requireMigration() {
         jobs.find(0);
-        jobs.generation();
+        jobs.probe();
     }
 
     /** 由资料状态更新事务调用，版本与资料一同提交。 */
@@ -57,16 +58,27 @@ public class SearchIndexJobs {
     @Scheduled(fixedDelayString = "${app.full-text.relay-delay-ms:2500}", scheduler = "fullTextScheduler")
     void dispatch() {
         String previousUuid = jobs.generation();
-        String uuid = index.indexUuid();
+        String uuid;
+        try {
+            uuid = index.indexUuid();
+        } catch (RuntimeException ex) {
+            recordProbe("ELASTICSEARCH_PROBE_FAILED");
+            log.warn("Elasticsearch 连接探测失败: cause={}", ex.getClass().getSimpleName());
+            return;
+        }
+        recordProbe(null);
         if (!uuid.equals(previousUuid)) generation.reconcile(previousUuid, uuid);
         backfill();
         for (Job job : jobs.due()) {
             if (Thread.currentThread().isInterrupted()) return;
             int delay = Math.min(300, 15 << Math.min(job.attempts(), 5));
-            if (jobs.claim(job, delay) == 0) continue;
+            // 同一轮自动重投复用令牌，排队较久的有效消息仍能完成；人工补偿会开启新一轮。
+            String token = job.attemptToken() == null ? UUID.randomUUID().toString() : job.attemptToken();
+            if (jobs.claim(job, delay, token) == 0) continue;
             try {
-                rabbit.getObject().publish(job.resourceId(), job.revision());
+                rabbit.getObject().publish(job.resourceId(), job.revision(), token);
             } catch (RuntimeException ex) {
+                recordFailure(job.resourceId(), job.revision(), uuid, token, "RABBITMQ_PUBLISH_FAILED");
                 log.warn("索引任务等待重投: resourceId={}, revision={}, cause={}",
                         job.resourceId(), job.revision(), ex.getClass().getSimpleName());
             }
@@ -83,25 +95,51 @@ public class SearchIndexJobs {
         backfillComplete = versions.size() < 200;
     }
 
-    void consume(long id, long revision) {
+    void consume(long id, long revision, String token) {
         String uuid = jobs.generation();
         if (uuid == null) return;
         Job job = jobs.find(id);
-        if (job == null || job.revision() != revision || Objects.equals(job.indexedRevision(), revision)) return;
+        if (job == null || token == null || job.revision() != revision || Objects.equals(job.indexedRevision(), revision)
+                || !token.equals(job.attemptToken())) return;
         Resource resource = resources.selectById(id);
         if (!matches(resource, revision)) return;
         boolean published = resource.isApproved();
-        String body = "";
-        if (published) {
-            FileInfo file = files.selectNormalById(resource.getFileId());
-            if (file == null) throw new IllegalStateException("资料文件暂不可用");
-            body = extractor.extract(file);
-            // 解析期间可编辑、下架或删除。即使第二次检查和发布间再变化，查询仍校验 MySQL 版本。
-            Resource current = resources.selectById(id);
-            if (!matches(current, revision) || !current.isApproved()) return;
+        String failureCode = "FILE_UNAVAILABLE";
+        try {
+            String body = "";
+            if (published) {
+                FileInfo file = files.selectNormalById(resource.getFileId());
+                if (file == null) throw new IllegalStateException("资料文件暂不可用");
+                failureCode = "EXTRACTION_FAILED";
+                body = extractor.extract(file);
+                // 解析期间可编辑、下架或删除。查询仍以 MySQL 状态和版本为准。
+                Resource current = resources.selectById(id);
+                if (!matches(current, revision) || !current.isApproved()) return;
+            }
+            failureCode = "ELASTICSEARCH_WRITE_FAILED";
+            index.write(resource, published, body);
+            failureCode = "COMPLETION_FAILED";
+            jobs.complete(id, revision, uuid, token);
+        } catch (RuntimeException ex) {
+            recordFailure(id, revision, uuid, token, failureCode);
+            throw ex;
         }
-        index.write(resource, published, body);
-        jobs.complete(id, revision, uuid);
+    }
+
+    private void recordProbe(String code) {
+        try {
+            jobs.recordProbe(code);
+        } catch (RuntimeException ex) {
+            log.warn("无法记录索引探测结果: cause={}", ex.getClass().getSimpleName());
+        }
+    }
+
+    private void recordFailure(long id, long revision, String uuid, String token, String code) {
+        try {
+            jobs.recordFailure(id, revision, uuid, token, code);
+        } catch (RuntimeException ex) {
+            log.warn("无法保存索引失败分类: resourceId={}, revision={}, cause={}", id, revision, ex.getClass().getSimpleName());
+        }
     }
 
     private static boolean matches(Resource resource, long revision) {

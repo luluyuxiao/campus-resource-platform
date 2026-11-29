@@ -7,6 +7,12 @@
             next_attempt_at = IF(incoming.revision > resource_search_job.revision, CURRENT_TIMESTAMP(3),
                                  resource_search_job.next_attempt_at),
             attempts = IF(incoming.revision > resource_search_job.revision, 0, resource_search_job.attempts),
+            attempt_token = IF(incoming.revision > resource_search_job.revision, NULL, resource_search_job.attempt_token),
+            attempted_at = IF(incoming.revision > resource_search_job.revision, NULL, resource_search_job.attempted_at),
+            failure_code = IF(incoming.revision > resource_search_job.revision, NULL, resource_search_job.failure_code),
+            failed_at = IF(incoming.revision > resource_search_job.revision, NULL, resource_search_job.failed_at),
+            last_retried_at = IF(incoming.revision > resource_search_job.revision, NULL, resource_search_job.last_retried_at),
+            last_retried_by = IF(incoming.revision > resource_search_job.revision, NULL, resource_search_job.last_retried_by),
             revision = GREATEST(resource_search_job.revision, incoming.revision)
     </insert>
 
@@ -16,30 +22,96 @@
     </select>
 
     <select id="due" resultType="com.john.campus.mapper.SearchIndexMapper$Job">
-        SELECT resource_id, revision, indexed_revision, attempts
+        SELECT resource_id, revision, indexed_revision, attempts, attempt_token
         FROM resource_search_job
         WHERE next_attempt_at &lt;= CURRENT_TIMESTAMP(3)
         ORDER BY next_attempt_at, resource_id LIMIT 12
     </select>
 
     <select id="find" resultType="com.john.campus.mapper.SearchIndexMapper$Job">
-        SELECT resource_id, revision, indexed_revision, attempts
+        SELECT resource_id, revision, indexed_revision, attempts, attempt_token
         FROM resource_search_job WHERE resource_id = #{id}
     </select>
 
     <update id="claim">
         UPDATE resource_search_job
-        SET attempts = LEAST(attempts + 1, 16),
+        SET attempts = LEAST(attempts + 1, 2147483647),
+            attempt_token = #{token}, attempted_at = CURRENT_TIMESTAMP(3),
             next_attempt_at = TIMESTAMPADD(SECOND, #{delay}, CURRENT_TIMESTAMP(3))
         WHERE resource_id = #{job.resourceId} AND revision = #{job.revision}
           AND attempts = #{job.attempts} AND next_attempt_at &lt;= CURRENT_TIMESTAMP(3)
+          AND attempt_token &lt;=&gt; #{job.attemptToken,jdbcType=CHAR}
     </update>
+
+    <sql id="CurrentIndexAttempt">
+        WHERE resource_id = #{id} AND revision = #{revision} AND attempt_token = #{token}
+          AND next_attempt_at IS NOT NULL
+          AND EXISTS (SELECT 1 FROM resource_search_generation WHERE id = 1 AND index_uuid = #{uuid})
+    </sql>
 
     <update id="complete">
         UPDATE resource_search_job
-        SET indexed_revision = #{revision}, next_attempt_at = NULL, attempts = 0
-        WHERE resource_id = #{id} AND revision = #{revision}
-          AND EXISTS (SELECT 1 FROM resource_search_generation WHERE id = 1 AND index_uuid = #{uuid})
+        SET indexed_revision = #{revision}, next_attempt_at = NULL, attempt_token = NULL,
+            failure_code = NULL, failed_at = NULL
+        <include refid="CurrentIndexAttempt"/>
+    </update>
+
+    <update id="recordFailure">
+        UPDATE resource_search_job
+        SET failure_code = #{code}, failed_at = CURRENT_TIMESTAMP(3)
+        <include refid="CurrentIndexAttempt"/>
+    </update>
+
+    <update id="recordProbe">
+        UPDATE resource_search_generation
+        SET probe_at = CURRENT_TIMESTAMP(3), probe_failure_code = #{code,jdbcType=VARCHAR}
+        WHERE id = 1 AND (probe_at IS NULL
+            OR probe_at &lt;= TIMESTAMPADD(SECOND, -30, CURRENT_TIMESTAMP(3))
+            OR NOT (probe_failure_code &lt;=&gt; #{code,jdbcType=VARCHAR}))
+    </update>
+
+    <select id="probe" resultType="com.john.campus.mapper.SearchIndexMapper$Probe">
+        SELECT probe_at, probe_failure_code FROM resource_search_generation WHERE id = 1
+    </select>
+
+    <select id="backlog" timeout="2" resultType="com.john.campus.mapper.SearchIndexMapper$Backlog">
+        SELECT COUNT(*) AS pending,
+               COALESCE(SUM(next_attempt_at &lt;= CURRENT_TIMESTAMP(3)), 0) AS ready,
+               COALESCE(SUM(failure_code IS NOT NULL), 0) AS with_failures
+        FROM resource_search_job WHERE next_attempt_at IS NOT NULL
+    </select>
+
+    <select id="operationJobs" timeout="2" resultType="com.john.campus.mapper.SearchIndexMapper$OperationJob">
+        SELECT job.resource_id, job.revision, resource.revision AS current_revision, job.indexed_revision, job.attempts,
+               CASE WHEN resource.id IS NULL OR resource.revision != job.revision THEN 'STALE'
+                    WHEN job.next_attempt_at IS NULL THEN 'INDEXED'
+                    WHEN job.next_attempt_at &lt;= CURRENT_TIMESTAMP(3) THEN 'READY'
+                    WHEN job.failure_code IS NOT NULL THEN 'BACKOFF'
+                    ELSE 'WAITING' END AS state,
+               CASE WHEN resource.revision = job.revision AND job.next_attempt_at &gt; CURRENT_TIMESTAMP(3)
+                    THEN job.attempt_token END AS retry_token,
+               job.attempted_at, job.next_attempt_at, job.failure_code, job.failed_at,
+               job.last_retried_by, job.last_retried_at
+        FROM
+        (
+            SELECT * FROM resource_search_job
+            <choose>
+                <when test="resourceId != null">WHERE resource_id = #{resourceId}</when>
+                <otherwise>WHERE next_attempt_at IS NOT NULL</otherwise>
+            </choose>
+            ORDER BY next_attempt_at, resource_id
+            LIMIT #{limit}
+        ) AS job
+        LEFT JOIN resource ON resource.id = job.resource_id
+        ORDER BY job.next_attempt_at, job.resource_id
+    </select>
+
+    <update id="expedite">
+        UPDATE resource_search_job
+        SET next_attempt_at = CURRENT_TIMESTAMP(3), attempt_token = NULL,
+            last_retried_by = #{actor}, last_retried_at = CURRENT_TIMESTAMP(3)
+        WHERE resource_id = #{id} AND revision = #{revision} AND attempt_token = #{token}
+          AND next_attempt_at &gt; CURRENT_TIMESTAMP(3)
     </update>
 
     <select id="generation" resultType="string">
@@ -52,6 +124,7 @@
     </update>
 
     <update id="requeueAll">
-        UPDATE resource_search_job SET indexed_revision = NULL, attempts = 0, next_attempt_at = CURRENT_TIMESTAMP(3)
+        UPDATE resource_search_job SET indexed_revision = NULL, attempts = 0, next_attempt_at = CURRENT_TIMESTAMP(3),
+            attempt_token = NULL, attempted_at = NULL, failure_code = NULL, failed_at = NULL
     </update>
 </mapper>
