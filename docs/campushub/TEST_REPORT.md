@@ -202,3 +202,10 @@
 | 独立审查 | 修复热点行锁消耗共享连接池及 JVM 与 Redis 截止时间不一致。复审无阻塞。 |
 
 以上并发数据来自单机隔离验收。 [模块设计](LIMITED_CLAIMS.md)
+
+## 存量空间迁移回归
+
+- 在本地 MySQL 8.0.44 复现搜索缺少 `resource.visibility` 和空间接口缺少 `team_space_member`。原版迁移在旧建议索引不存在时返回 1091，团队表已创建，但 `resource` 表的 ALTER 整体未完成。
+- 修订脚本在五组独立库中通过。覆盖两个旧索引都不存在、只存在标题索引、只存在课程索引、两者都存在，以及先执行原版失败后重新迁移。每组保留原资料字段及版本，生成预期索引，并继续拒绝没有团队 ID 的团队资料。
+- 备份后补齐本地已存在的项目库。迁移前后资料行数和原字段摘要相同。后端 readiness、公开搜索及 Vite 转发均返回 HTTP 200，空间接口保持登录校验。
+- `mvn -o -B -Dtest=SpaceDatabaseIntegrationTest,SearchServiceDatabaseIntegrationTest clean test` 在隔离库运行 14 项全部通过，零失败、错误和跳过。 [旧库升级](../07-project-runbook.md#32-已有数据库升级)

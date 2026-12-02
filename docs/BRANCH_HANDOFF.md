@@ -17,7 +17,7 @@
 
 ## 2026-11-29 搜索建议与自动补全
 
-- 存量库执行 `20261129_search_suggestions.sql`，增加状态加标题、状态加课程两个索引。无需刷新 Elasticsearch 或启动额外服务。回退应用可保留新增索引。 [配置与回退](campushub/FULL_TEXT_SEARCH.md#搜索建议与自动补全)
+- 该版本通过 `20261129_search_suggestions.sql` 增加两个索引。升级到当前空间版本时由空间迁移创建或替换这两个索引，无需重建 Elasticsearch。 [配置与回退](campushub/FULL_TEXT_SEARCH.md#搜索建议与自动补全)
 - 隔离验收覆盖冻结索引、审核及撤回、两处前端入口和 10,000 条样本的 MySQL 执行计划。后端 363 项、前端 129 项通过。 [验收](campushub/TEST_REPORT.md#搜索建议与自动补全验收)
 
 ## 2026-11-29 公开资料全文检索

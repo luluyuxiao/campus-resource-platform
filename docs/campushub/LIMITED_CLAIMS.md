@@ -25,7 +25,7 @@ MySQL 在受理时保证 `0 <= claimed <= reserved <= total`，并用 `(activity
 
 ## 启用与回退
 
-1. 存量 MySQL 先执行 [20261202_limited_claims.sql](../../sql/migrations/20261202_limited_claims.sql)。迁移可重复执行，新库使用 [init.sql](../../sql/init.sql)。应用账号沿用库级 SELECT、INSERT、UPDATE。
+1. 存量 MySQL 先完成 [核心数据库升级](../07-project-runbook.md#32-已有数据库升级)，再执行 [20261202_limited_claims.sql](../../sql/migrations/20261202_limited_claims.sql)。领取迁移可重复执行，新库使用 [init.sql](../../sql/init.sql)。应用账号沿用库级 SELECT、INSERT、UPDATE。
 2. 启用现有 RabbitMQ Compose overlay，并在后端环境设置 `APP_LIMITED_CLAIMS_ENABLED=true`。迁移完成后再启用。用户前台入口为 `/claims`，后台为 `/admin/claims`。
 3. 暂停新领取时可先在入口拦住一期领取 POST，保留调度等已受理记录处理完成。随后可关掉功能开关，保留活动和订单数据。重新启用时，待处理记录继续投递。截止未清的暂占依赖原 Redis 数据保留。
 4. 领取业务独立于普通资料和普通下载计数。回退时保留新增的数据库表。待处理事件恢复后可继续按原编号查询和兑现。

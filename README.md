@@ -147,7 +147,7 @@ SHOW TABLES;
 exit
 ```
 
-已有旧数据库请按版本应用缺失的迁移。第一阶段资料生命周期要求 `resource.revision`，旧库缺列时执行 `20261128_resource_revision.sql`。`CREATE TABLE IF NOT EXISTS` 不会给旧表补列和索引。下载同步协议升级另有旧批次处理要求。个人与团队空间要求先停旧 API 和索引 worker，再执行空间迁移并补充成员关系单表权限。 [空间迁移与回退](docs/campushub/RESOURCE_SPACES.md#迁移与回退) [数据库变更记录](docs/database/database-change-log.md) · [运行手册](docs/07-project-runbook.md#32-已有数据库升级)
+已有数据库先按版本补齐核心迁移，再启动当前后端。旧库缺少 `resource.revision` 时执行 `20261128_resource_revision.sql`。缺少 `resource.visibility` 时执行 `20261130_resource_spaces.sql`，公开检索和「我的空间」都依赖此迁移。先停旧 API 和索引 worker、备份，再迁移，受限应用账号需要成员表的单表删除权限。启用限量领取时再执行 `20261202_limited_claims.sql`。`CREATE TABLE IF NOT EXISTS` 不会给旧表补列和索引。下载同步协议升级另有旧批次处理要求。 [旧库升级](docs/07-project-runbook.md#32-已有数据库升级) · [空间迁移与回退](docs/campushub/RESOURCE_SPACES.md#迁移与回退)
 
 ### 3. 启动后端
 
@@ -184,7 +184,7 @@ Invoke-RestMethod http://127.0.0.1:8080/api/v1/health
 <details>
 <summary>macOS / Linux 后端启动示例</summary>
 
-完成相同的 MySQL 初始化后，从仓库根目录执行：
+新库完成初始化或已有库完成[核心迁移](docs/07-project-runbook.md#32-已有数据库升级)后，从仓库根目录执行：
 
 ```bash
 cd campus-resource-platform

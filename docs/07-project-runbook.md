@@ -89,6 +89,17 @@ SHOW COLUMNS FROM resource LIKE 'revision';
 
 字段应为 `bigint`、`Null=NO`、`Default=0`。重新启动后端后，复测原失败接口，并请求 `/api/v1/search/resources?pageSize=1` 验证资料查询。就绪检查的 MySQL `UP` 只验证连接可用。
 
+**升级到支持个人和团队空间的后端时**，公开搜索和空间接口都依赖同一批核心结构。先在实际连接的数据库检查：
+
+```sql
+SHOW COLUMNS FROM resource LIKE 'visibility';
+SHOW TABLES LIKE 'team_space_member';
+```
+
+缺少 `visibility` 时，先确认前面的 `revision` 和 `uk_resource_active_duplicate` 已存在，备份并停旧后端后执行 `SOURCE sql/migrations/20261130_resource_spaces.sql;`。该脚本会一并创建或替换两个公开搜索索引。若 `visibility` 已存在但成员表缺失，先按迁移文档核对执行到哪一步。完成后复测公开检索和登录后的「我的空间」。 [空间迁移与回退](campushub/RESOURCE_SPACES.md#迁移与回退)
+
+启用限量领取时，在上述核心迁移完成后执行 `20261202_limited_claims.sql`。 [领取启动说明](campushub/LIMITED_CLAIMS.md#启用与回退)
+
 命令会提示输入密码。不要把密码写入文档、Git、`.env.example` 或提交信息。
 
 导入后可在 MySQL 客户端检查：
@@ -363,6 +374,7 @@ npm run build
 | --- | --- |
 | 后端无法连接 MySQL | 检查 MySQL 服务、`MYSQL_URL`、用户名和密码；先用 MySQL 客户端验证连接 |
 | MySQL 报 `Unknown column 'revision' in 'field list'` | 核对后端实际连接的库，按第 3.2 节备份并补跑 `20261128_resource_revision.sql` |
+| MySQL 报 `Unknown column 'visibility'` 或 `team_space_member` 不存在 | 按第 3.2 节核对并补齐核心空间迁移。领取模块的迁移只创建领取表 |
 | 后端无法连接 Redis | 用 `Test-NetConnection` 检查主机与 6379 端口，再检查 `REDIS_HOST`、端口和密码 |
 | 8080 被占用 | `Get-NetTCPConnection -LocalPort 8080` 查找旧进程；关闭旧进程或设置 `SERVER_PORT` |
 | 前端显示服务端异常 | 先请求 `http://127.0.0.1:8080/api/v1/health`；确认 `VITE_API_BASE_URL=/api/v1` |
