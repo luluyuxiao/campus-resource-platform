@@ -46,7 +46,32 @@ redis-cli ping
 
 ### 3. 启动后端
 
-在 macOS 或 Linux 的仓库根目录，先**单独执行这一行**。提示出现后输入 MySQL 密码并按回车，终端会隐藏输入。
+在 macOS 或 Linux 的仓库根目录，从模板创建本地配置。已有 `backend/.env` 可继续编辑。
+
+```bash
+if [ ! -e backend/.env ]; then
+  (umask 077 && cp -n backend/.env.example backend/.env)
+fi
+```
+
+在 `backend/.env` 设置 `MYSQL_PASSWORD` 和 `JWT_SECRET`。沿用已有 JWT 密钥，首次使用可运行 `openssl rand -base64 48` 生成。每行使用 Java Properties 格式 `KEY=value`，值直接填写。`backend/.env` 已被 Git 忽略。
+
+已有上传文件时，将原上传根的绝对路径写入 `APP_UPLOAD_STORAGE_PATH`。启用文件备份的环境也应沿用原 `FILE_PROTECTION_BACKUP_PATH`。
+
+限量领取依赖领取数据库表和 RabbitMQ。已有库若缺少领取表，先应用对应迁移。两者就绪后，在同一文件设置 `APP_LIMITED_CLAIMS_ENABLED=true`，此后启动会读取该值。 [领取迁移 SQL](sql/migrations/20261202_limited_claims.sql)
+
+从仓库根目录启动并加载配置。
+
+```bash
+SPRING_CONFIG_IMPORT='file:./.env[.properties]' mvn -f backend/pom.xml spring-boot:run
+```
+
+Maven 在 `backend/` 运行应用。同名的终端环境变量优先于文件配置。首次切换到文件配置时，可以在新终端启动。
+
+<details>
+<summary>用终端变量启动</summary>
+
+先单独执行这一行，在提示处输入 MySQL 密码并回车。
 
 ```bash
 printf 'MySQL 密码（输入不显示） ' && IFS= read -rs MYSQL_PASSWORD && export MYSQL_PASSWORD && printf '\n'
@@ -74,7 +99,9 @@ export FILE_PROTECTION_BACKUP_PATH="${FILE_PROTECTION_BACKUP_PATH:-$backup_dir}"
 mvn -f backend/pom.xml spring-boot:run
 ```
 
-已有文件的环境应继续使用原上传根与备份根的**绝对路径**。如果新旧目录同时存在，显式设置 `APP_UPLOAD_STORAGE_PATH` 和 `FILE_PROTECTION_BACKUP_PATH`，使它们与当前数据库的文件记录匹配。自定义数据库和 Redis 连接可通过环境变量设置。Windows 可进入 `backend/` 执行 `.\mvnw.cmd spring-boot:run`。 [应用配置](backend/src/main/resources/application.yaml) · [PowerShell 示例](docs/07-project-runbook.md#5-启动-spring-boot-后端)
+</details>
+
+自定义数据库和 Redis 连接可通过环境变量设置。Windows 可进入 `backend/` 执行 `.\mvnw.cmd spring-boot:run`。 [应用配置](backend/src/main/resources/application.yaml) · [PowerShell 示例](docs/07-project-runbook.md#5-启动-spring-boot-后端)
 
 后端启动后，另开终端用就绪接口验证 MySQL、Redis 和文件存储。
 
