@@ -42,18 +42,20 @@ redis-cli ping
 
 新库提供表结构。已有库先备份并按版本补齐迁移，重点核对 `resource.revision`、`resource.visibility` 和 `team_space_member`。Redis 正常时 `ping` 返回 `PONG`。 [存量数据库升级](docs/07-project-runbook.md#32-已有数据库升级)
 
+需要进入 MySQL 客户端时，执行 `mysql -h 127.0.0.1 -P 3306 -u root -p`，按 `Enter password` 提示输入密码。
+
 ### 3. 启动后端
 
-在 macOS 或 Linux 的仓库根目录执行。首次启动时在提示处输入 MySQL 密码。
+在 macOS 或 Linux 的仓库根目录，先**单独执行这一行**。提示出现后输入 MySQL 密码并按回车，终端会隐藏输入。
+
+```bash
+printf 'MySQL 密码（输入不显示） ' && IFS= read -rs MYSQL_PASSWORD && export MYSQL_PASSWORD && printf '\n'
+```
+
+输入完成后，在**同一个终端**运行下面一段。后端通过刚设置的 `MYSQL_PASSWORD` 连接数据库。
 
 ```bash
 export MYSQL_USERNAME="${MYSQL_USERNAME:-root}"
-if [ -z "${MYSQL_PASSWORD+x}" ]; then
-  printf 'MySQL 密码（输入不显示） '
-  IFS= read -rs MYSQL_PASSWORD
-  printf '\n'
-fi
-export MYSQL_PASSWORD
 export JWT_SECRET="${JWT_SECRET:-$(openssl rand -base64 48)}"
 
 repo_root="$(pwd -P)"
