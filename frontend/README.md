@@ -78,4 +78,4 @@ npm run build
 | 上传后无法公开搜索 | 资料仍处于待审核、被拒绝或已下架状态时属于正常后端规则。 |
 | 下载提示过于频繁 | 等待后端限流窗口结束后再试；不要通过前端绕过限流。 |
 
-接口对应关系见 [`../docs/frontend/03-api-mapping.md`](../docs/frontend/03-api-mapping.md)，页面设计见 [`../docs/frontend/02-page-design.md`](../docs/frontend/02-page-design.md)。
+前端接口封装位于 `src/api/`，开发代理在 `vite.config.ts`。 [后端启动](../README.md#3-启动后端) · [部署手册](../deploy/README.md)

@@ -262,6 +262,6 @@ pwsh -NoProfile -File .\scripts\local\Test-LocalDataRestore.ps1
 | 多个文件同时缺失、盘符掉线、目录身份错误 | 在线任务熔断，只告警不自动写入 |
 | MySQL/Redis 丢失、整盘损坏、批量误删 | 本文的停机联合备份与隔离恢复 |
 
-在线保护的配置、数据库迁移、根目录身份文件、恢复状态机和演练步骤见 [`modules/10-file-online-protection-development-process.md`](modules/10-file-online-protection-development-process.md)。在线副本应放在独立物理盘；若与活动文件同盘，只能防逻辑误删，不能防硬盘损坏。
+在线保护启用前先完成数据库迁移，选择独立物理盘上的副本根并配置 `FILE_PROTECTION_BACKUP_PATH`。在活动根的 `.crp-storage-id` 写入与 `FILE_PROTECTION_STORAGE_ID` 一致的身份，在副本根的 `.crp-backup-id` 写入与 `FILE_PROTECTION_BACKUP_ID` 一致的身份。完成后设置 `FILE_PROTECTION_ENABLED=true`，在隔离环境做单文件删除恢复演练。 [应用配置](../../backend/src/main/resources/application.yaml) · [在线保护迁移](../../sql/migrations/20261102_file_online_protection.sql)
 
-启用 MinIO 后，单文件在线保护、上传目录备份和此文恢复流程覆盖本地文件。`storage_type=2` 的对象需对私有桶独立备份，并在恢复时逐条核对数据库记录和对象内容。 [对象存储切换](campushub/OBJECT_STORAGE.md)
+启用 MinIO 后，单文件在线保护、上传目录备份和此文恢复流程覆盖本地文件。`storage_type=2` 的对象需对私有桶独立备份，并在恢复时逐条核对数据库记录和对象内容。 [对象存储配置](../../deploy/README.md#可选组件)

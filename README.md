@@ -40,7 +40,7 @@ mysql -h 127.0.0.1 -P 3306 --default-character-set=utf8mb4 -u root -p < sql/init
 redis-cli ping
 ```
 
-新库提供表结构。已有库先备份并按版本补齐迁移，重点核对 `resource.revision`、`resource.visibility` 和 `team_space_member`。Redis 正常时 `ping` 返回 `PONG`。 [存量数据库升级](docs/07-project-runbook.md#32-已有数据库升级)
+已有库先备份并按版本补齐迁移，重点核对 `resource.revision`、`resource.visibility` 和 `team_space_member`。Redis 正常时 `ping` 返回 `PONG`。 [存量数据库升级](deploy/README.md#已有数据库升级)
 
 需要进入 MySQL 客户端时，执行 `mysql -h 127.0.0.1 -P 3306 -u root -p`，按 `Enter password` 提示输入密码。
 
@@ -101,7 +101,12 @@ mvn -f backend/pom.xml spring-boot:run
 
 </details>
 
-自定义数据库和 Redis 连接可通过环境变量设置。Windows 可进入 `backend/` 执行 `.\mvnw.cmd spring-boot:run`。 [应用配置](backend/src/main/resources/application.yaml) · [PowerShell 示例](docs/07-project-runbook.md#5-启动-spring-boot-后端)
+Windows 进入 `backend/` 后可用 PowerShell 加载同一份配置。 [应用配置](backend/src/main/resources/application.yaml)
+
+```powershell
+$env:SPRING_CONFIG_IMPORT = 'file:./.env[.properties]'
+.\mvnw.cmd spring-boot:run
+```
 
 后端启动后，另开终端用就绪接口验证 MySQL、Redis 和文件存储。
 
@@ -144,9 +149,11 @@ WHERE NOT EXISTS (
 | 现象 | 处理方式 |
 | --- | --- |
 | 8080 端口被占用 | 运行 `lsof -nP -iTCP:8080 -sTCP:LISTEN` 查看 PID。确认是旧后端后，在原终端按 `Ctrl+C`，或向该 PID 发送 `kill -TERM` |
-| 后端改用 8081 | 运行 `SERVER_PORT=8081 mvn -f backend/pom.xml spring-boot:run`，将就绪检查端口改为 8081，再到 `frontend/` 用 `VITE_API_PROXY_TARGET=http://127.0.0.1:8081 npm run dev` 重启前端 |
+| 后端改用 8081 | 运行 `SERVER_PORT=8081 SPRING_CONFIG_IMPORT='file:./.env[.properties]' mvn -f backend/pom.xml spring-boot:run`，将就绪检查端口改为 8081，再到 `frontend/` 用 `VITE_API_PROXY_TARGET=http://127.0.0.1:8081 npm run dev` 重启前端 |
 | Maven 找不到 `spring-boot` 插件 | 在仓库根目录用 `mvn -f backend/pom.xml spring-boot:run`，或进入 `backend/` 运行 Maven Wrapper |
-| MySQL 报 `revision`、`visibility` 或 `team_space_member` 缺失 | 核对 `MYSQL_URL` 实际连接的库，再补齐对应迁移。 [升级说明](docs/07-project-runbook.md#32-已有数据库升级) |
+| MySQL 报 `revision`、`visibility` 或 `team_space_member` 缺失 | 核对 `MYSQL_URL` 实际连接的库，再补齐对应迁移。 [升级说明](deploy/README.md#已有数据库升级) |
+| 限量领取显示暂未开放 | 确认领取表和 RabbitMQ 就绪，在 `backend/.env` 设置 `APP_LIMITED_CLAIMS_ENABLED=true` 并重启后端 |
+| RabbitMQ 报 `ACCESS_REFUSED` | 核对 `backend/.env` 的 `RABBITMQ_USERNAME`、`RABBITMQ_PASSWORD` 和 `RABBITMQ_VHOST`，以及该账号的 vhost 权限 |
 
 ## 业务与架构
 
@@ -165,7 +172,7 @@ flowchart LR
     API -.-> Elasticsearch
 ```
 
-后端按 Controller、Service、Mapper 分层。MySQL 保存资料状态、成员关系和领取记录，Redis 承担缓存、计数和限流等高频操作。RabbitMQ、Tika 和 Elasticsearch 随业务开关启用。 [总体架构](docs/campushub/SYSTEM_DESIGN.md)
+后端按 Controller、Service、Mapper 分层。MySQL 保存资料状态、成员关系和领取记录，Redis 承担缓存、计数和限流等高频操作。RabbitMQ、Tika 和 Elasticsearch 随业务开关启用。
 
 ## 值得阅读的后端实现
 
@@ -174,7 +181,7 @@ flowchart LR
 | 同一文件重复上传 | MD5 与文件大小约束物理文件，用户授权决定能否复用 | [FileServiceImpl](backend/src/main/java/com/john/campus/service/impl/FileServiceImpl.java) |
 | 审核、编辑与下架 | 条件更新和资料版本控制并发，审核流水事务提交，缓存按当前版本验证 | [AuditServiceImpl](backend/src/main/java/com/john/campus/service/impl/AuditServiceImpl.java) · [详情缓存](backend/src/main/java/com/john/campus/service/impl/ResourceDetailCacheServiceImpl.java) |
 | 限流与下载计数 | ZSet 与 Lua 执行滑动限流，Redis 在签发票据时原子去重与计数，HSCAN 分批同步，MySQL 按批次幂等累加 | [DownloadServiceImpl](backend/src/main/java/com/john/campus/service/impl/DownloadServiceImpl.java) · [增量同步](backend/src/main/java/com/john/campus/service/impl/DownloadDeltaSyncServiceImpl.java) |
-| 全文索引延迟 | 事务内登记索引任务，Elasticsearch 按版本写入，返回结果和高亮前校验 MySQL 当前可见性 | [SearchIndexJobs](backend/src/main/java/com/john/campus/search/SearchIndexJobs.java) · [全文检索设计](docs/campushub/FULL_TEXT_SEARCH.md) |
+| 全文索引延迟 | 事务内登记索引任务，Elasticsearch 按版本写入，返回结果和高亮前校验 MySQL 当前可见性 | [SearchIndexJobs](backend/src/main/java/com/john/campus/search/SearchIndexJobs.java) |
 | 并发领取与补偿 | Redis Lua 预扣，MySQL 条件更新与唯一键兜底，待投递记录驱动重试，消费提交后确认 | [ClaimGate](backend/src/main/java/com/john/campus/claim/ClaimGate.java) · [ClaimPersistence](backend/src/main/java/com/john/campus/claim/ClaimPersistence.java) |
 
 ## 项目结构
@@ -184,21 +191,12 @@ backend/            Spring Boot、MyBatis、Maven Wrapper 和后端测试
 frontend/           Vue 前端及组件测试
 sql/                初始化脚本与存量迁移
 deploy/             Docker Compose、Nginx 和部署脚本
-scripts/            本地备份、恢复和测试数据脚本
-tests/performance/   压测工具与验证脚本
-docs/               架构、API、数据库设计、运行手册及验收记录
+scripts/local/      本地备份、恢复及其验证脚本
 ```
 
 ## 部署上线
 
-Docker Compose 以 `backend/` 和 `frontend/` 为镜像构建上下文。首次部署从 `deploy/.env.example` 复制环境模板并填写独立凭据，已有部署沿用原环境文件和数据卷。镜像交付、HTTPS 与恢复流程见部署手册。 [Docker Compose 配置](deploy/docker-compose.yml) · [部署运行手册](deploy/README.md)
-
-| 可选模块 | 运行依赖 | 配置入口 |
-| --- | --- | --- |
-| 分片上传与对象存储 | MinIO | [对象存储和断点续传](docs/campushub/OBJECT_STORAGE.md) |
-| 全文检索与管理员索引运维 | RabbitMQ、Apache Tika、Elasticsearch | [全文检索](docs/campushub/FULL_TEXT_SEARCH.md) · [索引运维](docs/campushub/SEARCH_INDEX_OPERATIONS.md) |
-| 审核通知 | MySQL 本地投递或 RabbitMQ | [审核通知](docs/campushub/AUDIT_NOTIFICATIONS.md) |
-| 限量资源领取 | RabbitMQ | [限量领取](docs/campushub/LIMITED_CLAIMS.md) |
+Docker Compose 从 `backend/` 和 `frontend/` 构建镜像。首次部署从 `deploy/.env.example` 复制环境模板并填写独立凭据，已有部署沿用原环境文件和数据卷。 [Compose 配置](deploy/docker-compose.yml) · [部署手册](deploy/README.md) · [可选组件](deploy/README.md#可选组件) · [生产恢复](deploy/RECOVERY.md)
 
 ## 测试与构建
 
@@ -206,14 +204,11 @@ Docker Compose 以 `backend/` 和 `frontend/` 为镜像构建上下文。首次�
 | --- | --- |
 | 后端测试和打包 | 在仓库根目录运行 `mvn -f backend/pom.xml clean verify` |
 | 前端测试和构建 | 在 `frontend/` 安装依赖后运行 `npm run test:unit` 和 `npm run build` |
-| 压测与 Redis 校验 | 按说明准备独立数据和依赖。 [压测工具](tests/performance/README.md) |
 
-后端的审核和空间测试分别使用独立 MySQL 测试库，通过 `MYSQL_TEST_URL`、`MYSQL_SPACE_TEST_URL`、`MYSQL_TEST_USERNAME` 和 `MYSQL_TEST_PASSWORD` 配置。领取专项另需独立的 `MYSQL_CLAIM_TEST_URL` 和 `CLAIM_TEST_REDIS_PORT`。目录重构验收记录了后端 394 项、前端 143 项和压测工具 46 项通过。 [验收记录](docs/CURRENT_STATUS.md#仓库目录整理2026-12-02) · [故障验证](docs/campushub/TEST_REPORT.md)
+后端的审核和空间测试分别使用独立 MySQL 测试库，通过 `MYSQL_TEST_URL`、`MYSQL_SPACE_TEST_URL`、`MYSQL_TEST_USERNAME` 和 `MYSQL_TEST_PASSWORD` 配置。领取专项另需独立的 `MYSQL_CLAIM_TEST_URL` 和 `CLAIM_TEST_REDIS_PORT`。 [候选构建与校验](deploy/README.md#4-deploy-04-本地测试与构建)
 
-## 文档与项目来源
+## 运维入口与项目来源
 
-- [本地运行手册](docs/07-project-runbook.md) · [API 参考](docs/api/api-reference.md) · [Postman 集合](docs/api/postman/campus-resource-platform.postman_collection.json)
-- [数据库设计](docs/database/database-design.md) · [数据库变更记录](docs/database/database-change-log.md) · [Redis 设计](docs/05-redis-design.md)
-- [性能基准与复跑方法](docs/campushub/BENCHMARK_REPORT.md) · [项目演进路线](docs/campushub/PROJECT_ROADMAP.md) · [面试复盘](docs/interview/README.md) · [文档索引](docs/README.md)
+- [前端本地配置](frontend/README.md) · [本地数据备份与恢复](scripts/local/README.md) · [数据库迁移文件](sql/migrations/)
 
-基础项目由 clear48 设计与开发。原项目公开网站已停止维护，当前版本通过本地启动或自建部署使用。仓库未提供根 `LICENSE`，第三方参考和依赖许可见记录。 [上游项目](https://github.com/clear48/campus-resource-platform) · [参考项目与许可](docs/campushub/REFERENCE_PROJECTS.md)
+基础项目由 clear48 设计与开发。原项目公开网站已停止维护，当前版本通过本地启动或自建部署使用。仓库未声明统一开源许可证。 [上游项目](https://github.com/clear48/campus-resource-platform) · [参考与许可记录](https://github.com/luluyuxiao/campus-resource-platform/blob/3c7641674d1525ac6102d75846c4face2fbc7150/docs/campushub/REFERENCE_PROJECTS.md) · [Junrar 随包许可证](backend/src/main/resources/META-INF/licenses/junrar-8.1.2.txt)

@@ -2,7 +2,7 @@
 
 本目录提供校园资料共享与检索平台的单机生产编排。浏览器只访问 Nginx；Spring Boot、MySQL 和 Redis 仅在 Compose 私网中访问。正式站点采用同源 `/api/v1/**`，后端不开放跨域。
 
-部署源码已汇总到唯一保留的 [`main` 分支](https://github.com/clear48/campus-resource-platform/tree/main)。部署顺序为：本地干净候选验证 → 导出镜像并校验交付 → 服务器配置 `.env` → HTTP 启动 → DNS / ACME 签发 → HTTPS / 续期 → 公网业务与生产恢复验收。根 [README](../README.md#部署上线) 提供配置总览，[部署交接](../docs/DEPLOYMENT_HANDOFF.md)记录阶段状态，[DEPLOY-08 运行手册](../docs/DEPLOY-08-RUNBOOK.md)说明尚未完成的生产验收。
+部署使用经过验证的候选提交。先校验并交付镜像，再配置环境、升级已有库，随后启动 HTTP 或 HTTPS 并检查业务和恢复流程。 [本地启动](../README.md#快速启动) · [生产验收与恢复](RECOVERY.md)
 
 宿主机采用 Linux amd64，当前已验证基线为 Ubuntu 24.04、2 核 2 GB、40 GB 系统盘。命令默认在仓库根目录执行，服务器示例仓库绝对路径为 `/srv/campusshare/app`；证书脚本安装到 `/usr/local/sbin` 后默认从该目录读取 `deploy/nginx/https.conf`，自定义目录必须按第 9.3 节设置 `CAMPUSSHARE_HTTPS_CONFIG`。服务器普通运维账号使用 `sudo docker`，不要求加入 `docker` 组。首次创建环境文件和运行证书脚本前，确认已检出与发布证据对应的配置提交。
 
@@ -84,6 +84,39 @@ GRANT DELETE ON campus_resource_platform.team_space_member TO 'campus_app'@'%';
 
 把 `campus_app` 替换为实际应用账号；不要把管理员账号交给后端。结构迁移仍由管理员账号在维护窗口执行。
 
+### 已有数据库升级
+
+首次安装使用 [初始化 SQL](../sql/init.sql)。已有库先做联合备份并停旧后端及索引工作器，再确认 `MYSQL_URL` 指向目标库和当前结构。 [生产恢复](RECOVERY.md) · [本地数据备份](../scripts/local/README.md)
+
+对仍在使用旧下载同步协议的实例，先排查 `crp:stats:resource:download:syncing:active` 等遗留 Redis 批次。若有待确认的增量，核对 MySQL 落库情况后再做补偿和切换。
+
+| 缺少的核心结构 | 迁移顺序 |
+| --- | --- |
+| 下载增量幂等表、文件授权表、有效资料防重约束 | [下载同步](../sql/migrations/20260714_download_delta_sync_idempotency.sql) → [文件授权](../sql/migrations/20260715_user_file_authorization.sql) → [有效资料防重](../sql/migrations/20260813_resource_active_duplicate_guard.sql) |
+| `resource.revision` | [资料版本](../sql/migrations/20261128_resource_revision.sql) |
+| 资料表尚未引入空间字段 | 上述核心结构齐全后应用 [个人与团队空间](../sql/migrations/20261130_resource_spaces.sql)，再授予成员表的单表 `DELETE` |
+
+按实际版本补齐缺失项，执行失败时先核对已提交的 DDL。空间迁移创建两张团队表、`visibility`、`team_id`、`download_name`、`scope_key` 以及可见性和建议索引。空间列全缺时可运行完整脚本。如果部分空间列已经存在，用 `SHOW CREATE TABLE` 核对表、列、约束和索引，只补未完成的步骤。结构齐全时跳过该脚本。
+
+升级后复测公开检索、旧文件预览和团队权限。已有私有或团队资料时，回退版本也必须继续识别 `visibility`，以保护这些资料的访问范围。
+
+### 可选组件
+
+在 `deploy/.env` 设置对应开关和连接配置，并在基础 Compose 命令后追加所用扩展文件。启动、状态检查和更新使用同一组 `-f` 参数。 [生产环境模板](.env.example)
+
+| 功能 | 扩展文件与开关 | 已有数据库的迁移 |
+| --- | --- | --- |
+| 限量领取 | [RabbitMQ 扩展](docker-compose.rabbitmq.yml)，`APP_LIMITED_CLAIMS_ENABLED=true` | [领取活动与订单](../sql/migrations/20261202_limited_claims.sql) |
+| 审核通知 | `APP_AUDIT_NOTIFICATIONS_MODE=local` 使用 MySQL 投递，`rabbitmq` 模式加载 [RabbitMQ 扩展](docker-compose.rabbitmq.yml) | [通知任务](../sql/migrations/20261129_audit_notification.sql) |
+| 中文全文检索 | 同时加载 [RabbitMQ 扩展](docker-compose.rabbitmq.yml) 和 [检索扩展](docker-compose.search.yml)，设置专用 Elasticsearch 凭据和 `APP_FULL_TEXT_ENABLED=true` | [索引任务](../sql/migrations/20261129_resource_search.sql) → [索引运维](../sql/migrations/20261129_search_index_operations.sql) |
+| 私有对象存储与分片续传 | [MinIO 扩展](docker-compose.minio.yml)，用受支持的固定镜像和 [桶级策略](minio/app-policy.json) 配置应用身份。校验对象读写后按需启用 `APP_MINIO_ENABLED`、`APP_MINIO_WRITE_ENABLED` 与 `APP_UPLOAD_CHUNKS_ENABLED` | [分片会话](../sql/migrations/20261128_file_upload_session.sql) |
+
+首次启用领取，先连通 RabbitMQ，再启动后端并以管理员账号检查活动列表。暂停新领取时先排空已受理订单。全文索引实例应共用开关、数据库、RabbitMQ vhost 和索引目标。切回本地写入时继续保留 MinIO 读取配置，以读取原有对象。
+
+内置 RabbitMQ 扩展读取 `RABBITMQ_USERNAME`、`RABBITMQ_PASSWORD` 和 `RABBITMQ_VHOST`。内置 Elasticsearch 需要 `APP_ELASTICSEARCH_PASSWORD` 启动，应用可配置单独的 API Key。Compose 内的 MinIO 应用端点为 `http://minio:9000`，还需设置 `APP_MINIO_BUCKET`、`APP_MINIO_ACCESS_KEY` 和 `APP_MINIO_SECRET_KEY`。
+
+本地 Maven 环境可另行启用单文件在线保护，独立配置副本路径和目录身份。 [本地备份与在线保护](../scripts/local/README.md)
+
 ## 4. DEPLOY-04 本地测试与构建
 
 2 GB 服务器不执行 Maven、npm 或镜像构建。推荐在仓库任意目录调用统一脚本：
@@ -97,7 +130,7 @@ GRANT DELETE ON campus_resource_platform.team_space_member TO 'campus_app'@'%';
 脚本执行以下操作：
 
 1. 检查 Git 分支和工作区，并检查 Docker Engine、Docker Compose、Java、Node.js 与 npm；
-2. 启动一次性 MySQL `8.4.11` 容器，使用 `127.0.0.1` 的随机端口运行后端测试与打包。审核和空间测试使用独立数据库，领取 Redis 专项单独运行。 [领取验收](../docs/campushub/TEST_REPORT.md#限量领取与异步兑现验收)
+2. 启动一次性 MySQL `8.4.11` 容器，使用 `127.0.0.1` 的随机端口运行后端测试与打包。审核和空间测试使用独立数据库，领取 Redis 专项单独运行。 [测试入口](../README.md#测试与构建)
 3. 运行前端 `npm ci`、全量单元测试与生产构建；
 4. 使用当前 Git commit 的 12 位短 SHA 标记后端、前端候选镜像，静默校验 Compose 并构建镜像；
 5. 将不含 Secret 的 JSON 证据写入系统临时目录 `campus-resource-platform\deploy-04\evidence`，可用 `-EvidencePath` 指定其他位置。
@@ -144,7 +177,7 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml build
 
 完成空卷运行演练后，可执行旧库迁移与结构验收演练：
 
-> 当前状态（2026-09-24）：迁移脚本已覆盖合成旧库的首次迁移、幂等重跑、结构负测、资源清理、失败路径源码终态复核、EvidencePath 重解析点防护和全部 legacy 表数据摘要；联合恢复与旧镜像回滚演练也已通过。
+> 2026-09-24 的验收覆盖固定旧库样本、当时的结构迁移和联合恢复回滚。发布当前版本时，应另行核对资料版本、空间结构和实际公开查询，并使用识别空间可见性的回退版本。 [已有数据库升级](#已有数据库升级)
 
 ```powershell
 & "<仓库根目录>\deploy\scripts\Test-Deploy04Migration.ps1"
@@ -204,7 +237,7 @@ sudo docker compose --env-file deploy/.env -f deploy/docker-compose.yml pull mys
 sudo docker compose --env-file deploy/.env -f deploy/docker-compose.yml config --quiet
 ```
 
-`--pull never` 依赖四个镜像已在服务器存在；缺失时应停止排查发布介质，而不是临时在 2 GB 服务器构建。保留上一版镜像、配置提交与三卷联合恢复点，具体生产恢复和回滚要求见 [DEPLOY-08 手册](../docs/DEPLOY-08-RUNBOOK.md)。
+`--pull never` 需要四个镜像已在服务器存在。镜像缺失时先核对发布介质。保留兼容当前数据库的上一版镜像、配置提交与三卷联合恢复点。 [生产恢复](RECOVERY.md)
 
 ## 5. 启动、存活与就绪检查
 
@@ -392,10 +425,8 @@ sudo sh deploy/scripts/Test-Deploy07Certificate.sh
 
 根据 2026-09-25 的历史生产验收记录，DEPLOY-03 生产安全收敛、DEPLOY-04 本地发布门禁、DEPLOY-05 真实服务器部署、DEPLOY-06 DNS 和 DEPLOY-07 HTTPS/自动续期均已完成。当前任务为 DEPLOY-08 公网业务验收与生产联合备份恢复，状态为 `IN_PROGRESS`。当时 2 GB 服务器上的 MySQL 稳态内存接近 512 MiB 容器上限，虽未发生 cgroup 超限、OOM 或持续 Swap，仍应作为首要容量监控项；历史结论不代替当前运行检查。
 
-DEPLOY-08 已提供 `scripts/Test-Deploy08PublicAcceptance.ps1` 只读公网预检、`scripts/deploy08-backup.sh` 生产联合备份脚本和 `scripts/deploy08-restore-preflight.sh` 独立恢复介质预检。备份脚本默认只预检，真实执行必须显式确认停机；它在同一停写切点导出 MySQL、归档 Redis AOF 卷和上传卷，并使用预先导入的 GPG 公钥加密。恢复预检会核对独立固定的签名信任链、六个加密产物、恢复私钥、Secret、隔离 Docker daemon 以及当前/上一版镜像，但不会创建资源。完整命令、安全边界、尚未执行项和恢复要求见 [DEPLOY-08 运行手册](../docs/DEPLOY-08-RUNBOOK.md)。脚本资产完成不代表生产备份或恢复已经通过。
+DEPLOY-08 提供公网只读检查、停写联合备份和独立恢复介质预检。真实备份须显式确认停机，使用预先导入的 GPG 公钥加密数据库和两个数据卷。恢复预检核对签名信任链、备份产物、恢复密钥、隔离 Docker daemon 和对应镜像。 [生产验收与恢复命令](RECOVERY.md)
 
 ## 双 Token 版本配套说明
 
-刷新机制当前位于 `codex/auth-auto-refresh`（`abf8a403`、`aa5b4f7f`已推送），尚未合入main或部署；部署前需配套交付前后端，重新登录取得Refresh。源码与模板Access默认900秒，现存真实`.env`中的显式`JWT_EXPIRATION_SECONDS=7200`仍优先，本次不自动修改它。Refresh固定604800秒来自代码常量，当前没有刷新TTL环境变量。
-
-JWT_SECRET轮换只使旧Access验签失效，Refresh不依赖JWT签名仍可直接换取新Access；前端40101不自动刷新，不能因此认为服务端Refresh已撤销。Redis会话应单独撤销，当前无全量撤销API，不以清空整个Redis替代。完整行为及存储边界见 [认证指南](../docs/modules/01-auth-token-lifecycle.md)。本轮为文档同步，未执行部署或真实MySQL/Redis集成。
+认证升级时配套交付前后端，原账号重新登录取得 Refresh Token。Access 默认 900 秒，已有 `JWT_EXPIRATION_SECONDS` 配置优先。Refresh 会话固定七天。轮换 `JWT_SECRET` 后，旧 Access 失去验签资格，Redis 中的 Refresh 会话需单独撤销。 [认证实现](../backend/src/main/java/com/john/campus/service/impl/AuthServiceImpl.java)
