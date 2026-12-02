@@ -200,6 +200,12 @@ export APP_UPLOAD_STORAGE_PATH='./data/user-uploads'
 sh ./mvnw spring-boot:run
 ```
 
+已安装 Maven 时，也可从仓库根目录显式指定后端 POM。先设置上面列出的环境变量。
+
+```bash
+mvn -f campus-resource-platform/pom.xml spring-boot:run
+```
+
 </details>
 
 ### 4. 启动前端

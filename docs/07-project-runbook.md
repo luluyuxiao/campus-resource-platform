@@ -373,6 +373,7 @@ npm run build
 | 现象 | 排查与处理 |
 | --- | --- |
 | 后端无法连接 MySQL | 检查 MySQL 服务、`MYSQL_URL`、用户名和密码；先用 MySQL 客户端验证连接 |
+| Maven 报 `No plugin found for prefix 'spring-boot'` | 确认 Maven 使用的是后端 POM。从仓库根目录执行 `mvn -f campus-resource-platform/pom.xml spring-boot:run`，或进入内层后端目录再执行 Maven Wrapper |
 | MySQL 报 `Unknown column 'revision' in 'field list'` | 核对后端实际连接的库，按第 3.2 节备份并补跑 `20261128_resource_revision.sql` |
 | MySQL 报 `Unknown column 'visibility'` 或 `team_space_member` 不存在 | 按第 3.2 节核对并补齐核心空间迁移。领取模块的迁移只创建领取表 |
 | 后端无法连接 Redis | 用 `Test-NetConnection` 检查主机与 6379 端口，再检查 `REDIS_HOST`、端口和密码 |
