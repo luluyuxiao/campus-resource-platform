@@ -382,7 +382,7 @@ services:
 "@ | Set-Content -LiteralPath $overrideFile -Encoding utf8NoBOM
 
     $stage = 'buildCandidateImages'
-    Invoke-RollbackDocker $docker @('build', '--label', "org.opencontainers.image.revision=$commit", '-t', $candidateBackendTag, (Join-Path $repositoryRoot 'campus-resource-platform')) | Out-Null
+    Invoke-RollbackDocker $docker @('build', '--label', "org.opencontainers.image.revision=$commit", '-t', $candidateBackendTag, (Join-Path $repositoryRoot 'backend')) | Out-Null
     Invoke-RollbackDocker $docker @('build', '--label', "org.opencontainers.image.revision=$commit", '-t', $candidateFrontendTag, (Join-Path $repositoryRoot 'frontend')) | Out-Null
     $candidateBackendId = Invoke-RollbackDocker $docker @('image', 'inspect', '--format', '{{.Id}}', $candidateBackendTag)
     $candidateFrontendId = Invoke-RollbackDocker $docker @('image', 'inspect', '--format', '{{.Id}}', $candidateFrontendTag)
@@ -391,6 +391,7 @@ services:
     $stage = 'buildPreviousImages'
     Invoke-Deploy04Capture $git @('-C', $repositoryRoot, 'archive', '--format=zip', "--output=$gitArchive", $previousCommit) | Out-Null
     Expand-Archive -LiteralPath $gitArchive -DestinationPath $archiveDirectory
+    # 固定回退提交归档使用历史 Maven 工程路径。
     Invoke-RollbackDocker $docker @('build', '--label', "org.opencontainers.image.revision=$previousCommit", '--label', "$runLabel=$runId", '-t', $previousBackendTag, (Join-Path $archiveDirectory 'campus-resource-platform')) | Out-Null
     Invoke-RollbackDocker $docker @('build', '--label', "org.opencontainers.image.revision=$previousCommit", '--label', "$runLabel=$runId", '-t', $previousFrontendTag, (Join-Path $archiveDirectory 'frontend')) | Out-Null
     $previousImagesBuilt = $true

@@ -42,8 +42,9 @@ logs/
 tmp/
 temp/
 
-# 用户上传的运行时文件由文件服务和数据库记录管理，不纳入版本控制。
-campus-resource-platform/data/
+# 后端运行时数据，以及旧工程目录下仍被数据库绝对路径引用的文件。
+/backend/data/
+/campus-resource-platform/data/
 
 # Agent/tool generated local state
 .agents/

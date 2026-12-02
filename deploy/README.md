@@ -97,7 +97,7 @@ GRANT DELETE ON campus_resource_platform.team_space_member TO 'campus_app'@'%';
 脚本执行以下操作：
 
 1. 检查 Git 分支和工作区，并检查 Docker Engine、Docker Compose、Java、Node.js 与 npm；
-2. 以固定前缀和唯一名称启动一次性 MySQL `8.4.11` 容器，只随机绑定到 `127.0.0.1`，运行后端全量测试与打包；
+2. 启动一次性 MySQL `8.4.11` 容器，使用 `127.0.0.1` 的随机端口运行后端测试与打包。审核和空间测试使用独立数据库，领取 Redis 专项单独运行。 [领取验收](../docs/campushub/TEST_REPORT.md#限量领取与异步兑现验收)
 3. 运行前端 `npm ci`、全量单元测试与生产构建；
 4. 使用当前 Git commit 的 12 位短 SHA 标记后端、前端候选镜像，静默校验 Compose 并构建镜像；
 5. 将不含 Secret 的 JSON 证据写入系统临时目录 `campus-resource-platform\deploy-04\evidence`，可用 `-EvidencePath` 指定其他位置。
@@ -109,7 +109,7 @@ GRANT DELETE ON campus_resource_platform.team_space_member TO 'campus_app'@'%';
 如果需要手工排查，必须从仓库根目录开始，并在前端构建后返回仓库根目录再运行 Compose：
 
 ```powershell
-Set-Location campus-resource-platform
+Set-Location backend
 .\mvnw.cmd test
 .\mvnw.cmd -DskipTests package
 
@@ -120,6 +120,8 @@ npm run build
 
 Set-Location ..
 ```
+
+Apple Silicon 上构建现有后端镜像时，请设置 `DOCKER_DEFAULT_PLATFORM=linux/amd64`，以匹配 Dockerfile 固定的基础镜像平台。
 
 再验证 Compose 并构建镜像：
 

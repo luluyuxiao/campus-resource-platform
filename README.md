@@ -41,13 +41,13 @@
 
 | 业务问题 | 当前实现 | 源码入口与可讲解的知识点 |
 | --- | --- | --- |
-| 相同文件重复占用存储 | `file_md5 + file_size` 唯一约束；用户文件授权；MD5 正缓存、负缓存和未命中三态 | [FileServiceImpl](campus-resource-platform/src/main/java/com/john/campus/service/impl/FileServiceImpl.java)、[FileMd5CacheServiceImpl](campus-resource-platform/src/main/java/com/john/campus/service/impl/FileMd5CacheServiceImpl.java)：去重不等于授权，负缓存用 `SET NX` 避免覆盖并发正值 |
-| 并发提交产生重复资料 | 生成列配合唯一索引，仅约束同一用户、同一文件的待审核 / 已通过资料 | [ResourceServiceImpl](campus-resource-platform/src/main/java/com/john/campus/service/impl/ResourceServiceImpl.java)、[SQL 迁移](sql/migrations/20260813_resource_active_duplicate_guard.sql)：前置查重与数据库最终兜底 |
-| 审核状态和流水不一致 | 条件更新控制状态流转；事务内写审核记录；提交后触发缓存失效 | [AuditServiceImpl](campus-resource-platform/src/main/java/com/john/campus/service/impl/AuditServiceImpl.java)：状态机、事务回滚、并发审核 |
-| 热门详情反复访问数据库 | Cache Aside、30～35 分钟随机 TTL、Redisson 互斥回填、审核失效与回填共享锁 | [ResourceDetailCacheServiceImpl](campus-resource-platform/src/main/java/com/john/campus/service/impl/ResourceDetailCacheServiceImpl.java)：公共缓存隔离用户态、故障回源、一致性边界 |
-| 下载请求过多与文件越权访问 | Redis ZSet + Lua 滑动窗口限流；60 秒一次性票据；归属、资料状态与文件路径检查 | [DownloadRateLimiterImpl](campus-resource-platform/src/main/java/com/john/campus/service/impl/DownloadRateLimiterImpl.java)、[DownloadServiceImpl](campus-resource-platform/src/main/java/com/john/campus/service/impl/DownloadServiceImpl.java)：原子限流与两步下载 |
-| 下载统计重试导致重复累加 | Redis Hash 增量、UUID 隔离批次、Redisson 看门狗锁；MySQL 批次唯一键与计数累加同事务 | [DownloadDeltaSyncServiceImpl](campus-resource-platform/src/main/java/com/john/campus/service/impl/DownloadDeltaSyncServiceImpl.java)、[DownloadDeltaPersistenceServiceImpl](campus-resource-platform/src/main/java/com/john/campus/service/impl/DownloadDeltaPersistenceServiceImpl.java)：幂等落库与失败重试 |
-| 重复收藏与计数偏差 | 用户 / 资料唯一索引、状态条件更新、收藏与计数事务、索引点查和并发恢复 | [FavoriteServiceImpl](campus-resource-platform/src/main/java/com/john/campus/service/impl/FavoriteServiceImpl.java) |
+| 相同文件重复占用存储 | `file_md5 + file_size` 唯一约束；用户文件授权；MD5 正缓存、负缓存和未命中三态 | [FileServiceImpl](backend/src/main/java/com/john/campus/service/impl/FileServiceImpl.java)、[FileMd5CacheServiceImpl](backend/src/main/java/com/john/campus/service/impl/FileMd5CacheServiceImpl.java)：去重不等于授权，负缓存用 `SET NX` 避免覆盖并发正值 |
+| 并发提交产生重复资料 | 生成列配合唯一索引，仅约束同一用户、同一文件的待审核 / 已通过资料 | [ResourceServiceImpl](backend/src/main/java/com/john/campus/service/impl/ResourceServiceImpl.java)、[SQL 迁移](sql/migrations/20260813_resource_active_duplicate_guard.sql)：前置查重与数据库最终兜底 |
+| 审核状态和流水不一致 | 条件更新控制状态流转；事务内写审核记录；提交后触发缓存失效 | [AuditServiceImpl](backend/src/main/java/com/john/campus/service/impl/AuditServiceImpl.java)：状态机、事务回滚、并发审核 |
+| 热门详情反复访问数据库 | Cache Aside、30～35 分钟随机 TTL、Redisson 互斥回填、审核失效与回填共享锁 | [ResourceDetailCacheServiceImpl](backend/src/main/java/com/john/campus/service/impl/ResourceDetailCacheServiceImpl.java)：公共缓存隔离用户态、故障回源、一致性边界 |
+| 下载请求过多与文件越权访问 | Redis ZSet + Lua 滑动窗口限流；60 秒一次性票据；归属、资料状态与文件路径检查 | [DownloadRateLimiterImpl](backend/src/main/java/com/john/campus/service/impl/DownloadRateLimiterImpl.java)、[DownloadServiceImpl](backend/src/main/java/com/john/campus/service/impl/DownloadServiceImpl.java)：原子限流与两步下载 |
+| 下载统计重试导致重复累加 | Redis Hash 增量、UUID 隔离批次、Redisson 看门狗锁；MySQL 批次唯一键与计数累加同事务 | [DownloadDeltaSyncServiceImpl](backend/src/main/java/com/john/campus/service/impl/DownloadDeltaSyncServiceImpl.java)、[DownloadDeltaPersistenceServiceImpl](backend/src/main/java/com/john/campus/service/impl/DownloadDeltaPersistenceServiceImpl.java)：幂等落库与失败重试 |
+| 重复收藏与计数偏差 | 用户 / 资料唯一索引、状态条件更新、收藏与计数事务、索引点查和并发恢复 | [FavoriteServiceImpl](backend/src/main/java/com/john/campus/service/impl/FavoriteServiceImpl.java) |
 
 这些实现有对应的单元或集成测试与设计说明。Redis 和 MySQL 之间仍有故障窗口，具体限制见[项目局限与演进路线](docs/interview/05-limitations-and-improvement-roadmap.md)，不将其表述为无条件的强一致性。
 
@@ -81,13 +81,13 @@ flowchart LR
 | 测试 | JUnit 5、Spring Boot Test、Mockito、MyBatis Test、H2、Vitest、Vue Test Utils |
 | 构建 | Maven Wrapper、npm 锁文件 |
 
-依赖版本以 [pom.xml](campus-resource-platform/pom.xml)、[package.json](frontend/package.json) 和 [package-lock.json](frontend/package-lock.json) 为准。
+依赖版本以 [pom.xml](backend/pom.xml)、[package.json](frontend/package.json) 和 [package-lock.json](frontend/package-lock.json) 为准。
 
 ## 项目结构
 
 ```text
 campus-resource-platform/               # Git 仓库根目录
-├── campus-resource-platform/           # Spring Boot 子工程，Maven 命令在此执行
+├── backend/                           # Spring Boot 后端，含 Maven Wrapper 和 Dockerfile
 │   ├── pom.xml
 │   ├── mvnw / mvnw.cmd
 │   └── src/
@@ -109,13 +109,14 @@ campus-resource-platform/               # Git 仓库根目录
 ├── frontend/                           # Vue 演示前端与组件测试
 ├── deploy/                             # Compose、Nginx、环境变量模板、发布与恢复检查脚本
 ├── sql/                                # 新库初始化和存量迁移
-├── scripts/                            # API 驱动的测试数据准备脚本
+├── scripts/                            # 本地数据保护和测试数据脚本
+├── tests/performance/                  # 独立压测工具与测试
 ├── docs/                               # 需求、API、数据库、Redis、面试复盘
 ├── .codex/ / .claude/                   # 项目协作配置
 └── README.md
 ```
 
-当前结构检查结论及待完善项见[项目结构检查报告](docs/11-project-structure-review.md)。后端与仓库同名属于目录命名选择，启动时注意进入内层工程即可。
+已有工作副本可能还有 `campus-resource-platform/data/`，用于保留此前配置的上传文件和备份。 [历史结构检查](docs/11-project-structure-review.md)
 
 ## 快速启动
 
@@ -154,7 +155,25 @@ exit
 在仓库根目录的 PowerShell 中执行，替换本地数据库密码：
 
 ```powershell
-Set-Location campus-resource-platform
+$legacyData = Join-Path (Get-Location) 'campus-resource-platform/data'
+$localData = Join-Path (Get-Location) 'backend/data'
+if (-not $env:APP_UPLOAD_STORAGE_PATH) {
+    $legacyUploads = Join-Path $legacyData 'user-uploads'
+    $env:APP_UPLOAD_STORAGE_PATH = if (Test-Path -LiteralPath $legacyUploads -PathType Container) {
+        $legacyUploads
+    } else {
+        Join-Path $localData 'user-uploads'
+    }
+}
+if (-not $env:FILE_PROTECTION_BACKUP_PATH) {
+    $legacyBackups = Join-Path $legacyData 'file-backups'
+    $env:FILE_PROTECTION_BACKUP_PATH = if (Test-Path -LiteralPath $legacyBackups -PathType Container) {
+        $legacyBackups
+    } else {
+        Join-Path $localData 'file-backups'
+    }
+}
+Set-Location backend
 $env:MYSQL_USERNAME = 'root'
 $env:MYSQL_PASSWORD = '<你的 MySQL 密码>'
 $env:REDIS_HOST = 'localhost'
@@ -166,12 +185,12 @@ $jwtGenerator = [Security.Cryptography.RandomNumberGenerator]::Create()
 $jwtGenerator.GetBytes($jwtBytes)
 $jwtGenerator.Dispose()
 $env:JWT_SECRET = [Convert]::ToBase64String($jwtBytes)
-# 上传目录与源码分离，已在 Git 忽略规则中排除。
-$env:APP_UPLOAD_STORAGE_PATH = Join-Path (Get-Location) 'data/user-uploads'
 .\mvnw.cmd spring-boot:run
 ```
 
-`JWT_SECRET` 必须提供至少 32 个 UTF-8 字节的非默认值。数据库地址可通过 `MYSQL_URL` 覆盖，其他配置见 [application.yaml](campus-resource-platform/src/main/resources/application.yaml)。真实密码、Token 和上传文件不应提交到仓库。
+`file_info.storage_path` 记录上传文件的绝对路径。已有环境请继续使用原上传根及备份根。上例会分别查找旧 `campus-resource-platform/data/` 下的上传和备份目录，并保留已配置的路径。如果此前用相对路径启动，请将对应环境变量改为原目录的绝对路径。
+
+`JWT_SECRET` 必须提供至少 32 个 UTF-8 字节的非默认值。数据库地址可通过 `MYSQL_URL` 覆盖，其他配置见 [application.yaml](backend/src/main/resources/application.yaml)。真实密码、Token 和上传文件不应提交到仓库。
 
 另开终端确认进程可访问：
 
@@ -187,7 +206,19 @@ Invoke-RestMethod http://127.0.0.1:8080/api/v1/health
 新库完成初始化或已有库完成[核心迁移](docs/07-project-runbook.md#32-已有数据库升级)后，从仓库根目录执行：
 
 ```bash
-cd campus-resource-platform
+repo_root="$(pwd -P)"
+local_data="$repo_root/backend/data"
+legacy_data="$repo_root/campus-resource-platform/data"
+uploads="$local_data/user-uploads"
+backups="$local_data/file-backups"
+if [ -d "$legacy_data/user-uploads" ]; then
+  uploads="$legacy_data/user-uploads"
+fi
+if [ -d "$legacy_data/file-backups" ]; then
+  backups="$legacy_data/file-backups"
+fi
+export APP_UPLOAD_STORAGE_PATH="${APP_UPLOAD_STORAGE_PATH:-$uploads}"
+export FILE_PROTECTION_BACKUP_PATH="${FILE_PROTECTION_BACKUP_PATH:-$backups}"
 export MYSQL_USERNAME='root'
 export MYSQL_PASSWORD='<你的 MySQL 密码>'
 export REDIS_HOST='localhost'
@@ -195,15 +226,14 @@ export REDIS_PORT='6379'
 export REDIS_PASSWORD=''
 # 需要本机提供 openssl；不把生成的密钥写入 Git。
 export JWT_SECRET="$(openssl rand -base64 48)"
-export APP_UPLOAD_STORAGE_PATH='./data/user-uploads'
-# 使用 sh 调用，避免克隆后的 Wrapper 没有可执行权限。
-sh ./mvnw spring-boot:run
+mvn -f backend/pom.xml spring-boot:run
 ```
 
-已安装 Maven 时，也可从仓库根目录显式指定后端 POM。先设置上面列出的环境变量。
+使用 Maven Wrapper 时，从仓库根目录设置好上述变量后进入 `backend/`。
 
 ```bash
-mvn -f campus-resource-platform/pom.xml spring-boot:run
+cd backend
+sh ./mvnw spring-boot:run
 ```
 
 </details>
@@ -274,7 +304,7 @@ git checkout --detach '<已验证的配置提交SHA>'
 | [deploy/docker-compose.acme.yml](deploy/docker-compose.acme.yml) | 首次签发证书时挂载 HTTP-01 challenge 目录 |
 | [deploy/docker-compose.https.yml](deploy/docker-compose.https.yml) | 与基础编排合并，追加 443、TLS 卷和 HTTPS Nginx 配置 |
 | [deploy/nginx](deploy/nginx) | HTTP / HTTPS 反代、SPA 回退、转发头和上传请求上限 |
-| [后端 Dockerfile](campus-resource-platform/Dockerfile)、[前端 Dockerfile](frontend/Dockerfile) | 固定基础镜像 digest 的多阶段构建 |
+| [后端 Dockerfile](backend/Dockerfile)、[前端 Dockerfile](frontend/Dockerfile) | 固定基础镜像 digest 的多阶段构建 |
 | [deploy/scripts](deploy/scripts) | 本地发布门禁、证书发布、公网预检、联合备份和恢复介质预检 |
 
 安全组与宿主机防火墙仅对外放行 80 / 443；SSH 按运维来源限制。后端 8080、MySQL 3306 和 Redis 6379 不发布到宿主机。
@@ -381,7 +411,7 @@ MySQL、Redis 完整 AOF 和上传文件分别使用 `mysql_data`、`redis_data`
 
 ## 测试与构建
 
-后端在 `campus-resource-platform/` 子目录执行：
+后端在 `backend/` 子目录执行：
 
 ```powershell
 .\mvnw.cmd test

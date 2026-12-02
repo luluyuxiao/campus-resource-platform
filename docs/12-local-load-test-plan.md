@@ -281,8 +281,8 @@ GROUP BY uploader_id, file_id HAVING COUNT(*) > 1;
 
 ## 11. 核查依据
 
-- [本地 application.yaml](../campus-resource-platform/src/main/resources/application.yaml)、[pom.xml](../campus-resource-platform/pom.xml)、[测试配置](../campus-resource-platform/src/test/resources/application.properties)。
+- [本地 application.yaml](../backend/src/main/resources/application.yaml)、[pom.xml](../backend/pom.xml)、[测试配置](../backend/src/test/resources/application.properties)。
 - [真实 API](api/api-reference.md)、[总体架构](modules/00-overall-architecture.md)、[Redis 设计](05-redis-design.md)。模块历史描述与实现不一致处以当前代码为准，本轮不扩展修订其他模块文档。
-- [下载 Service](../campus-resource-platform/src/main/java/com/john/campus/service/impl/DownloadServiceImpl.java)、[下载限流](../campus-resource-platform/src/main/java/com/john/campus/service/impl/DownloadRateLimiterImpl.java)、[下载同步](../campus-resource-platform/src/main/java/com/john/campus/service/impl/DownloadDeltaSyncServiceImpl.java)。
-- [收藏 Service](../campus-resource-platform/src/main/java/com/john/campus/service/impl/FavoriteServiceImpl.java)、[详情缓存](../campus-resource-platform/src/main/java/com/john/campus/service/impl/ResourceDetailCacheServiceImpl.java)、[Redis Key 定义](../campus-resource-platform/src/main/java/com/john/campus/common/RedisKeyConstants.java)。
+- [下载 Service](../backend/src/main/java/com/john/campus/service/impl/DownloadServiceImpl.java)、[下载限流](../backend/src/main/java/com/john/campus/service/impl/DownloadRateLimiterImpl.java)、[下载同步](../backend/src/main/java/com/john/campus/service/impl/DownloadDeltaSyncServiceImpl.java)。
+- [收藏 Service](../backend/src/main/java/com/john/campus/service/impl/FavoriteServiceImpl.java)、[详情缓存](../backend/src/main/java/com/john/campus/service/impl/ResourceDetailCacheServiceImpl.java)、[Redis Key 定义](../backend/src/main/java/com/john/campus/common/RedisKeyConstants.java)。
 - [本地数据保护](LOCAL-DATA-PROTECTION.md)：日常开发数据需要保留时先按该手册处理。压测使用独立数据集；现有造数脚本没有完整联动清理 API，不在原开发库批量删行清场。

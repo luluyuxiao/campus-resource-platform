@@ -11,7 +11,7 @@ from bench_download_hash import execute, isolated_redis
 
 
 SCRIPT_PATH = (Path(__file__).resolve().parents[2]
-               / "campus-resource-platform/src/main/resources/lua/download-count.lua")
+               / "backend/src/main/resources/lua/download-count.lua")
 
 
 def measure(count, redis, profile, namespace, operations):

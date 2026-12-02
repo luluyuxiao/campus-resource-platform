@@ -1,5 +1,12 @@
 # 分支交接记录
 
+## 2026-12-02 仓库目录整理
+
+- 在 `codex/limited-claims` 整理现有后端目录。从仓库根目录启动用 `mvn -f backend/pom.xml spring-boot:run`。Windows Wrapper 入口在 `backend/`。 [运行手册](07-project-runbook.md)
+- 已有工作副本继续使用原上传和备份目录的绝对路径。两个运行时目录都由 Git 忽略。Compose 项目名、上传卷和固定回退提交的 Dockerfile 路径继续沿用。
+- 验证包含 Maven `clean verify`、前端 Vitest 与生产构建、Python 压测工具测试、Compose 配置和独立路径复核。隔离 MySQL 和 Redis 下通过旧绝对路径文件的下载验证。
+- `DOCKER_DEFAULT_PLATFORM=linux/amd64` 下通过 `docker compose build backend frontend`。Windows 发布及回退脚本覆盖静态路径复核。
+
 ## 2026-12-02 限量领取
 
 - `codex/limited-claims` 从 `b81ac7d` 接续。存量数据库先应用 `20261202_limited_claims.sql`，使用现有 RabbitMQ overlay 后启用开关。 [部署](campushub/LIMITED_CLAIMS.md#启用与回退)

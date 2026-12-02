@@ -255,7 +255,7 @@ deploy/README.md
 后端验证：
 
 ```powershell
-Set-Location campus-resource-platform
+Set-Location backend
 .\mvnw.cmd test
 .\mvnw.cmd -DskipTests package
 ```
@@ -461,11 +461,11 @@ DEPLOY-08 已提供公网只读预检、加密联合备份和独立恢复介质�
 
 关键代码和配置：
 
-- [后端依赖](../campus-resource-platform/pom.xml)
-- [应用配置](../campus-resource-platform/src/main/resources/application.yaml)
-- [本地文件存储实现](../campus-resource-platform/src/main/java/com/john/campus/service/impl/FileStorageServiceImpl.java)
-- [Web 与 CORS 配置](../campus-resource-platform/src/main/java/com/john/campus/config/WebMvcConfig.java)
-- [下载入口和客户端 IP 解析](../campus-resource-platform/src/main/java/com/john/campus/controller/DownloadController.java)
+- [后端依赖](../backend/pom.xml)
+- [应用配置](../backend/src/main/resources/application.yaml)
+- [本地文件存储实现](../backend/src/main/java/com/john/campus/service/impl/FileStorageServiceImpl.java)
+- [Web 与 CORS 配置](../backend/src/main/java/com/john/campus/config/WebMvcConfig.java)
+- [下载入口和客户端 IP 解析](../backend/src/main/java/com/john/campus/controller/DownloadController.java)
 - [前端环境变量示例](../frontend/.env.example)
 - [前端 Vite 配置](../frontend/vite.config.ts)
 

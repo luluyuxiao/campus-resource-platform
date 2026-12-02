@@ -29,7 +29,7 @@
     └── reviewer.toml
 ```
 
-项目配置必须位于外层 Git 仓库根目录 `.codex/`，不要放到内层 Spring Boot 工程 `campus-resource-platform/.codex/`。
+项目协作配置位于 Git 仓库根目录的 `.codex/`。
 
 ## 3. 当前角色
 

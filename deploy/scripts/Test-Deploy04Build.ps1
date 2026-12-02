@@ -12,7 +12,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Deploy04.Common.ps1')
 
 $repositoryRoot = Get-Deploy04RepositoryRoot -ScriptRoot $PSScriptRoot
-$backendDirectory = Join-Path $repositoryRoot 'campus-resource-platform'
+$backendDirectory = Join-Path $repositoryRoot 'backend'
 $frontendDirectory = Join-Path $repositoryRoot 'frontend'
 $composeFile = Join-Path $repositoryRoot 'deploy\docker-compose.yml'
 $runId = [Guid]::NewGuid().ToString('N')
@@ -23,7 +23,10 @@ $temporaryDirectory = Join-Path ([System.IO.Path]::GetTempPath()) "crp-deploy04-
 $mysqlEnvironmentFile = Join-Path $temporaryDirectory 'mysql.env'
 $composeEnvironmentFile = Join-Path $temporaryDirectory 'compose.env'
 $createdContainerId = $null
-$environmentVariableNames = @('MYSQL_TEST_URL', 'MYSQL_TEST_USERNAME', 'MYSQL_TEST_PASSWORD')
+$environmentVariableNames = @(
+    'MYSQL_TEST_URL', 'MYSQL_SPACE_TEST_URL', 'MYSQL_TEST_USERNAME', 'MYSQL_TEST_PASSWORD',
+    'MYSQL_CLAIM_TEST_URL', 'CLAIM_TEST_REDIS_PORT'
+)
 $originalEnvironment = @{}
 $steps = [ordered]@{
     backendTests = 'PENDING'
@@ -142,8 +145,16 @@ try {
         "jdbc:mysql://127.0.0.1:$mysqlHostPort/campus_resource_platform_audit_test?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true&createDatabaseIfNotExist=true",
         'Process'
     )
+    [Environment]::SetEnvironmentVariable(
+        'MYSQL_SPACE_TEST_URL',
+        "jdbc:mysql://127.0.0.1:$mysqlHostPort/campushub_deploy04_space_test?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true&createDatabaseIfNotExist=true",
+        'Process'
+    )
     [Environment]::SetEnvironmentVariable('MYSQL_TEST_USERNAME', 'root', 'Process')
     [Environment]::SetEnvironmentVariable('MYSQL_TEST_PASSWORD', $mysqlRootPassword, 'Process')
+    # 领取专项使用独立的 Redis，在单独的验收环境执行。
+    [Environment]::SetEnvironmentVariable('MYSQL_CLAIM_TEST_URL', $null, 'Process')
+    [Environment]::SetEnvironmentVariable('CLAIM_TEST_REDIS_PORT', $null, 'Process')
 
     $mavenWrapper = Join-Path $backendDirectory 'mvnw.cmd'
     if (-not (Test-Path -LiteralPath $mavenWrapper)) {

@@ -99,7 +99,7 @@
 
 `RUN` 在镜像构建时执行；`ENTRYPOINT` 指定容器启动程序；`EXPOSE` 只声明端口，不发布公网端口。
 
-对应资产：[构建脚本](../deploy/scripts/Test-Deploy04Build.ps1)、[后端 Dockerfile](../campus-resource-platform/Dockerfile)、[前端 Dockerfile](../frontend/Dockerfile)。
+对应资产：[构建脚本](../deploy/scripts/Test-Deploy04Build.ps1)、[后端 Dockerfile](../backend/Dockerfile)、[前端 Dockerfile](../frontend/Dockerfile)。
 
 ## Q06：本地测试时的打包和构建后的打包是一回事吗，都使用maven吗
 

@@ -85,7 +85,7 @@ python -X utf8 -m unittest discover -s tests/performance -p 'test_*.py' -q
 
 这些短轮均零非预期失败，但不足5分钟，带50ms间隔的结果也受负载节奏约束，不能当作持续最大容量。空关键词不更新热词、无命中跳过列表查询，不能替代正常命中搜索。修复后的分类100轮共55717条原始URL均带合法分类ID，包含升压的原始审计与表中剔除升压的49400样本口径不同。
 
-登录100/50线程的P95为1585/781ms，高于500ms初始目标；20线程280ms达标，吞吐仍约68RPS。因此100线程“请求成功”不等于登录性能通过。代码确认[login事务](../../campus-resource-platform/src/main/java/com/john/campus/service/impl/AuthServiceImpl.java)在查询用户后执行BCrypt，再更新登录时间/签JWT，密码计算位于数据库连接持有期间。应优先采集连接持有时间、Hikari active/pending和CPU栈；尚未证明池持续满载，也未验证扩大连接池或调整事务的收益，本轮不改业务。
+登录100/50线程的P95为1585/781ms，高于500ms初始目标；20线程280ms达标，吞吐仍约68RPS。因此100线程“请求成功”不等于登录性能通过。代码确认[login事务](../../backend/src/main/java/com/john/campus/service/impl/AuthServiceImpl.java)在查询用户后执行BCrypt，再更新登录时间/签JWT，密码计算位于数据库连接持有期间。应优先采集连接持有时间、Hikari active/pending和CPU栈；尚未证明池持续满载，也未验证扩大连接池或调整事务的收益，本轮不改业务。
 
 收藏短轮为不同账号独立组合的添加/取消：共65180个HTTP请求，其中添加/取消各32590次；555.508 RPS是HTTP合计，不能写成同数量完整收藏事务/秒。停压SQL聚合差异为0，最终状态允许部分用户保留收藏。
 
@@ -170,7 +170,7 @@ CPU按整机24逻辑线程归一化：搜索20/50/100线程时，后端均值约
 
 该轮数据库资料收藏计数为 1，与有效收藏数量一致，全库收藏计数聚合差异为 0；清回未收藏基线后差异仍为 0。该问题是并发响应语义缺陷，本次未观察到收藏关系重复或计数破坏，独立的只读容量实验可以继续。短验证全部发生在搜索 20 线程档的升压排除窗口内，不计入其稳态成绩。
 
-代码位置：[FavoriteServiceImpl.activateFavoriteInTransaction](../../campus-resource-platform/src/main/java/com/john/campus/service/impl/FavoriteServiceImpl.java)。当前恢复操作条件 UPDATE 影响行数为 0 后，在同一事务再次普通 SELECT，未读到已恢复状态时抛 40901。结合本轮 RR 隔离和实际触发分支，推断竞争失败后重读旧快照是主要原因，仍需修复后的并发回归确认；MySQL 对同事务一致性读快照的说明见 [官方隔离级别文档](https://dev.mysql.com/doc/refman/8.0/en/innodb-transaction-isolation-levels.html)。
+代码位置：[FavoriteServiceImpl.activateFavoriteInTransaction](../../backend/src/main/java/com/john/campus/service/impl/FavoriteServiceImpl.java)。当前恢复操作条件 UPDATE 影响行数为 0 后，在同一事务再次普通 SELECT，未读到已恢复状态时抛 40901。结合本轮 RR 隔离和实际触发分支，推断竞争失败后重读旧快照是主要原因，仍需修复后的并发回归确认；MySQL 对同事务一致性读快照的说明见 [官方隔离级别文档](https://dev.mysql.com/doc/refman/8.0/en/innodb-transaction-isolation-levels.html)。
 
 后续修复应评估把竞争失败的幂等确认移到事务外的新快照或使用适当的当前读，并增加真实 MySQL 并发回归；不能仅调整压测预期把 40901 当成功。本轮范围为压测与文档，不修改该业务实现。
 

@@ -68,7 +68,7 @@
 后端代码主要位于：
 
 ```text
-src/main/java/com/john/campus
+backend/src/main/java/com/john/campus
 ```
 
 推荐分层结构如下：
@@ -92,13 +92,13 @@ src/main/java/com/john/campus
 MyBatis XML 文件位于：
 
 ```text
-src/main/resources/mapper
+backend/src/main/resources/mapper
 ```
 
 配置文件位于：
 
 ```text
-src/main/resources/application.yml
+backend/src/main/resources/application.yaml
 ```
 
 项目文档位于：
@@ -701,22 +701,22 @@ test: add download limit test cases
 
 ## 21\. 常用命令
 
-构建项目：
+在仓库根目录构建后端：
 
 ```bash
-mvn clean package
+mvn -f backend/pom.xml clean package
 ```
 
 运行测试：
 
 ```bash
-mvn test
+mvn -f backend/pom.xml test
 ```
 
 启动项目：
 
 ```bash
-mvn spring-boot:run
+mvn -f backend/pom.xml spring-boot:run
 ```
 
 查看当前分支：

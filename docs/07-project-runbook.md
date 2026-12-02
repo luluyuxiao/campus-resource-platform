@@ -19,7 +19,7 @@ Redis 6+ ──┘                          │
 | `sql/init.sql` | MySQL 初始化脚本 |
 | `sql/migrations/20260714_download_delta_sync_idempotency.sql` | 已有数据库的下载增量同步幂等化迁移 |
 | `sql/migrations/20261128_resource_revision.sql` | 已有资料表的版本字段迁移 |
-| `campus-resource-platform/` | Spring Boot 后端，含 `mvnw.cmd` |
+| `backend/` | Spring Boot 后端，含 `mvnw.cmd` |
 | `frontend/` | Vue 3 + Vite 演示前端 |
 | `docs/api/api-reference.md` | 后端接口文档 |
 | `docs/05-redis-design.md` | Redis 设计与 Key 说明 |
@@ -161,7 +161,7 @@ $env:REDIS_DATABASE = '0'
 从仓库根目录进入后端目录：
 
 ```powershell
-Set-Location .\campus-resource-platform
+Set-Location .\backend
 ```
 
 以下变量只在当前 PowerShell 会话有效。请替换尖括号内容，真实密码和密钥不得提交：
@@ -175,7 +175,7 @@ $env:REDIS_PORT = '6379'
 $env:REDIS_PASSWORD = ''                       # 无密码实例保持空字符串
 $env:REDIS_DATABASE = '0'
 $env:JWT_SECRET = '<仅本地使用的随机长字符串>'
-$env:APP_UPLOAD_STORAGE_PATH = 'C:\campusshare-dev\uploads' # 新环境建议使用仓库外固定目录
+$env:APP_UPLOAD_STORAGE_PATH = '<当前上传目录的绝对路径>'
 ```
 
 `JWT_SECRET` 为必填安全变量，必须使用至少 32 个 UTF-8 字节的随机值。变量缺失、长度不足或仍使用历史公开默认值时，后端会在启动阶段拒绝运行；更换密钥会让旧 Access 验签失败，但 Refresh 不依赖 JWT 签名，仍可能直接换取新 Access。前端对 40101 不自动刷新；完整撤销需另外撤销 Redis 会话，当前没有全量撤销 API。
@@ -191,7 +191,7 @@ $env:APP_UPLOAD_STORAGE_PATH = 'C:\campusshare-dev\uploads' # 新环境建议使
 | `RANK_DOWNLOAD_DELTA_SYNC_ENABLED` | `true` | 排查时临时关闭下载量同步 |
 | `RANK_HOT_RANKING_SYNC_ENABLED` | `true` | 排查时临时关闭排行榜维护 |
 
-上传目录是运行时数据。存在 `file_info` 记录时不要随意删除或移动其中的文件，否则下载演示会失效。历史环境的 `file_info.storage_path` 已保存绝对路径，因此不能只改环境变量；在完成受控迁移前，应继续使用原来的 `data\user-uploads`。固定目录初始化、联合备份与恢复方法见 [`LOCAL-DATA-PROTECTION.md`](LOCAL-DATA-PROTECTION.md)。
+已有环境继续用原上传根的绝对路径，数据库中的 `file_info.storage_path` 依赖该路径。后端源码已移到 `backend/`，原先使用默认上传路径的工作副本仍从仓库下的 `campus-resource-platform/data/user-uploads/` 读取。仓库外固定目录、联合备份和恢复见 [本地数据保护](LOCAL-DATA-PROTECTION.md)。
 
 ### 5.2 编译并运行
 
@@ -299,14 +299,14 @@ Invoke-RestMethod http://127.0.0.1:5173/api/v1/health
 **终端 A：后端**
 
 ```powershell
-Set-Location .\campus-resource-platform
+Set-Location .\backend
 $env:MYSQL_USERNAME = 'root'
 $env:MYSQL_PASSWORD = '<你的 MySQL 密码>'
 $env:REDIS_HOST = '<你的 Redis 主机>'
 $env:REDIS_PORT = '6379'
 $env:REDIS_PASSWORD = ''
 $env:JWT_SECRET = '<仅本地使用的随机长字符串>'
-$env:APP_UPLOAD_STORAGE_PATH = (Join-Path (Get-Location) 'data\user-uploads')
+$env:APP_UPLOAD_STORAGE_PATH = '<当前上传目录的绝对路径>'
 .\mvnw.cmd spring-boot:run
 ```
 
@@ -356,7 +356,7 @@ Invoke-RestMethod http://127.0.0.1:5173/api/v1/health
 
 ```powershell
 # 后端
-Set-Location .\campus-resource-platform
+Set-Location .\backend
 .\mvnw.cmd test
 .\mvnw.cmd -DskipTests package
 
@@ -373,7 +373,7 @@ npm run build
 | 现象 | 排查与处理 |
 | --- | --- |
 | 后端无法连接 MySQL | 检查 MySQL 服务、`MYSQL_URL`、用户名和密码；先用 MySQL 客户端验证连接 |
-| Maven 报 `No plugin found for prefix 'spring-boot'` | 确认 Maven 使用的是后端 POM。从仓库根目录执行 `mvn -f campus-resource-platform/pom.xml spring-boot:run`，或进入内层后端目录再执行 Maven Wrapper |
+| Maven 报 `No plugin found for prefix 'spring-boot'` | 从仓库根目录执行 `mvn -f backend/pom.xml spring-boot:run`，或进入 `backend/` 执行 Maven Wrapper |
 | MySQL 报 `Unknown column 'revision' in 'field list'` | 核对后端实际连接的库，按第 3.2 节备份并补跑 `20261128_resource_revision.sql` |
 | MySQL 报 `Unknown column 'visibility'` 或 `team_space_member` 不存在 | 按第 3.2 节核对并补齐核心空间迁移。领取模块的迁移只创建领取表 |
 | 后端无法连接 Redis | 用 `Test-NetConnection` 检查主机与 6379 端口，再检查 `REDIS_HOST`、端口和密码 |
