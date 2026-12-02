@@ -17,3 +17,5 @@
 开发顺序为设计、独立审查、红测、实现、本模块测试、差异审查、修订和验收。功能通过后提交到开发分支。涉及 Compose 的功能先核对 Apple Silicon 镜像或可复现构建，测试只使用隔离环境和合成数据。
 
 [当前进度](PROJECT_PROGRESS.md) · [系统设计](SYSTEM_DESIGN.md) · [架构审查](REVIEW_REPORT.md) · [基准报告](BENCHMARK_REPORT.md)
+
+限量领取作为独立校园运营模块，复用现有 Redis、MySQL 和 RabbitMQ。 [领取设计和部署](LIMITED_CLAIMS.md)

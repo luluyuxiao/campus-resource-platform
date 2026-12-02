@@ -64,6 +64,12 @@ export const routes: RouteRecordRaw[] = [
         meta: { requiresAuth: true },
       },
       {
+        path: 'claims',
+        name: 'claim-activities',
+        component: () => import('../views/user/ClaimActivitiesView.vue'),
+        meta: { requiresAuth: true },
+      },
+      {
         path: 'spaces',
         name: 'personal-space',
         component: () => import('../views/user/SpacesView.vue'),
@@ -132,6 +138,11 @@ export const routes: RouteRecordRaw[] = [
         path: 'notifications',
         name: 'admin-notifications',
         component: () => import('../views/admin/NotificationDeliveryView.vue'),
+      },
+      {
+        path: 'claims',
+        name: 'admin-claims',
+        component: () => import('../views/admin/ClaimManagementView.vue'),
       },
       {
         path: 'search-index',

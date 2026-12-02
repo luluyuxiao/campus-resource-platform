@@ -1,5 +1,9 @@
 # 数据库变更记录
 
+## 2026-12-02 限量领取
+
+新增 `limited_claim_activity` 和 `limited_claim_order`，保留原业务表。订单兼做可靠任务记录，以活动加用户唯一键约束每人一次。迁移时先创建活动，再创建订单，应用回退保留表和待处理任务。 [启用与回退](../campushub/LIMITED_CLAIMS.md#启用与回退)
+
 ## 个人与团队空间
 
 新增 `team_space`、`team_space_member` 和 `resource.visibility/team_id/download_name/scope_key`，保留存量资料行。条件唯一索引绑定资料空间，建议索引以范围和审核状态为前缀。团队成员撤销需要单表删除权限。 [空间迁移和回退](../campushub/RESOURCE_SPACES.md#迁移与回退)

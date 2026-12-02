@@ -23,6 +23,8 @@ public enum ErrorCode {
     RESOURCE_NOT_FOUND(40401, "资源不存在"),
     RESOURCE_STATUS_INVALID(40901, "资源状态不允许当前操作"),
     FAVORITE_DUPLICATE(40902, "重复收藏"),
+    CLAIM_NOT_OPEN(40920, "当前不在领取时段"),
+    CLAIM_SOLD_OUT(40921, "当前名额已用完"),
     FILE_TOO_LARGE(41301, "文件过大"),
     FILE_TYPE_NOT_ALLOWED(41501, "文件类型不允许"),
     RATE_LIMITED(42901, "请求过于频繁"),
@@ -31,6 +33,7 @@ public enum ErrorCode {
      * 5xxxx 表示服务端内部异常或外部依赖异常。
      */
     FILE_TEMPORARILY_UNAVAILABLE(50301, "文件暂不可用，系统正在自动恢复"),
+    CLAIM_UNAVAILABLE(50302, "领取结果暂未确认，请稍后查询或重试"),
     STORAGE_INSUFFICIENT(50701, "存储空间不足"),
     SERVER_ERROR(50001, "服务端异常");
 

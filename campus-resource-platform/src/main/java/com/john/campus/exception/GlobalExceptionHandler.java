@@ -150,6 +150,9 @@ public class GlobalExceptionHandler {
         if (code == ErrorCode.RESOURCE_NOT_FOUND.getCode()) {
             return HttpStatus.NOT_FOUND;
         }
+        if (code == ErrorCode.CLAIM_NOT_OPEN.getCode() || code == ErrorCode.CLAIM_SOLD_OUT.getCode()) {
+            return HttpStatus.CONFLICT;
+        }
         if (code == ErrorCode.RATE_LIMITED.getCode()) {
             return HttpStatus.TOO_MANY_REQUESTS;
         }
@@ -159,7 +162,7 @@ public class GlobalExceptionHandler {
         if (code == ErrorCode.STORAGE_INSUFFICIENT.getCode()) {
             return HttpStatus.INSUFFICIENT_STORAGE;
         }
-        if (code == ErrorCode.FILE_TEMPORARILY_UNAVAILABLE.getCode()) {
+        if (code == ErrorCode.FILE_TEMPORARILY_UNAVAILABLE.getCode() || code == ErrorCode.CLAIM_UNAVAILABLE.getCode()) {
             return HttpStatus.SERVICE_UNAVAILABLE;
         }
         if (code >= 50000) {

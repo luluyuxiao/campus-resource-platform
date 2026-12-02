@@ -1,5 +1,10 @@
 # 分支交接记录
 
+## 2026-12-02 限量领取
+
+- `codex/limited-claims` 从 `b81ac7d` 接续。存量数据库先应用 `20261202_limited_claims.sql`，使用现有 RabbitMQ overlay 后启用开关。 [部署](campushub/LIMITED_CLAIMS.md#启用与回退)
+- 后端 394 项、前端 143 项。真实 RabbitMQ 和 MySQL 验证未路由/死信、并发不超发及应用重启补偿。 [验收](campushub/TEST_REPORT.md#限量领取与异步兑现验收)
+
 ## 2026-11-29 个人与团队空间
 
 - `codex/resource-spaces` 从已验收的索引运维 `8054e43` 接续。上线需先升级结构与全部旧 API、索引进程，再开放空间写入。 [迁移及回退](campushub/RESOURCE_SPACES.md#迁移与回退)

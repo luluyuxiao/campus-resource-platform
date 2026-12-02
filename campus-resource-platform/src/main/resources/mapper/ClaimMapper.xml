@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.john.campus.mapper.ClaimMapper">
+    <sql id="ActivityColumns">
+        id, title, description, total, reserved, claimed, starts_at, ends_at, epoch, gate_drained
+    </sql>
+
+    <insert id="insertActivity" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO limited_claim_activity (title, description, total, starts_at, ends_at, epoch, created_by)
+        VALUES (#{title}, #{description}, #{total}, #{startsAt}, #{endsAt}, #{epoch}, #{createdBy})
+    </insert>
+    <select id="findActivity" resultType="com.john.campus.entity.LimitedClaimActivity">
+        SELECT <include refid="ActivityColumns"/> FROM limited_claim_activity WHERE id = #{id}
+    </select>
+    <select id="lockActivity" timeout="3" resultType="com.john.campus.entity.LimitedClaimActivity">
+        SELECT <include refid="ActivityColumns"/> FROM limited_claim_activity WHERE id = #{id} FOR UPDATE
+    </select>
+    <select id="listActivities" resultType="com.john.campus.entity.LimitedClaimActivity">
+        SELECT <include refid="ActivityColumns"/> FROM limited_claim_activity
+        <if test="beforeId != null">WHERE id &lt; #{beforeId}</if>
+        ORDER BY id DESC LIMIT 20
+    </select>
+    <select id="findGates" resultType="com.john.campus.entity.LimitedClaimActivity">
+        SELECT <include refid="ActivityColumns"/> FROM limited_claim_activity
+        WHERE gate_drained = FALSE AND id &gt; #{afterId} AND starts_at &lt;= #{readyBefore}
+        ORDER BY id LIMIT 20
+    </select>
+    <update id="setEpoch">
+        UPDATE limited_claim_activity SET epoch = #{epoch} WHERE id = #{id} AND gate_drained = FALSE
+    </update>
+    <update id="markDrained">
+        UPDATE limited_claim_activity SET gate_drained = TRUE WHERE id = #{id} AND epoch = #{epoch}
+    </update>
+    <select id="isEnabledUser" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM `user` WHERE id = #{userId} AND status = 1)
+    </select>
+
+    <sql id="OrderColumns">request_id, activity_id, user_id, requested_at, status</sql>
+    <select id="findOrder" resultType="com.john.campus.mapper.ClaimMapper$Order">
+        SELECT <include refid="OrderColumns"/> FROM limited_claim_order
+        WHERE activity_id = #{activityId} AND user_id = #{userId}
+    </select>
+    <select id="findRequest" resultType="com.john.campus.mapper.ClaimMapper$Order">
+        SELECT <include refid="OrderColumns"/> FROM limited_claim_order WHERE request_id = #{id}
+    </select>
+    <select id="lockRequest" resultType="com.john.campus.mapper.ClaimMapper$Order">
+        SELECT <include refid="OrderColumns"/> FROM limited_claim_order WHERE request_id = #{id} FOR UPDATE
+    </select>
+    <select id="ordersForActivity" resultType="com.john.campus.mapper.ClaimMapper$Order">
+        SELECT <include refid="OrderColumns"/> FROM limited_claim_order WHERE activity_id = #{activityId}
+    </select>
+    <select id="ordersForUser" resultType="com.john.campus.mapper.ClaimMapper$Order">
+        SELECT <include refid="OrderColumns"/> FROM limited_claim_order WHERE user_id = #{userId} AND activity_id IN
+        <foreach collection="activities" item="activity" open="(" separator="," close=")">#{activity}</foreach>
+    </select>
+    <update id="reserve">
+        UPDATE limited_claim_activity SET reserved = reserved + 1
+        WHERE id = #{id} AND epoch = #{epoch} AND reserved &lt; total AND gate_drained = FALSE
+    </update>
+    <insert id="insertOrder">
+        INSERT INTO limited_claim_order (request_id, activity_id, user_id, requested_at)
+        VALUES (#{requestId}, #{activityId}, #{userId}, #{requestedAt})
+    </insert>
+    <update id="incrementClaimed">
+        UPDATE limited_claim_activity SET claimed = claimed + 1 WHERE id = #{id} AND claimed &lt; reserved
+    </update>
+    <update id="complete">
+        UPDATE limited_claim_order
+        SET status = 'CLAIMED', claimed_at = CURRENT_TIMESTAMP(3), next_attempt_at = NULL, last_failure = NULL
+        WHERE request_id = #{id} AND status = 'PENDING'
+    </update>
+
+    <sql id="JobColumns">request_id, attempts, next_attempt_at, last_failure</sql>
+    <select id="due" resultType="com.john.campus.mapper.ClaimMapper$Job">
+        SELECT <include refid="JobColumns"/> FROM limited_claim_order
+        WHERE status = 'PENDING' AND next_attempt_at &lt;= CURRENT_TIMESTAMP(3)
+        ORDER BY next_attempt_at, request_id LIMIT 24
+    </select>
+    <update id="defer">
+        UPDATE limited_claim_order
+        SET attempts = attempts + 1, next_attempt_at = TIMESTAMPADD(SECOND, #{delay}, CURRENT_TIMESTAMP(3))
+        WHERE request_id = #{job.requestId} AND status = 'PENDING' AND attempts = #{job.attempts}
+          AND attempts &lt; 2147483647 AND next_attempt_at &lt;= CURRENT_TIMESTAMP(3)
+    </update>
+    <update id="recordPublishResult">
+        UPDATE limited_claim_order SET last_failure = #{failure,jdbcType=VARCHAR}
+        WHERE request_id = #{job.requestId} AND status = 'PENDING' AND attempts = #{job.attempts} + 1
+    </update>
+    <update id="recordConsumerFailure">
+        UPDATE limited_claim_order SET last_failure = 'CONSUMER_FAILED'
+        WHERE request_id = #{id} AND status = 'PENDING'
+    </update>
+    <select id="pendingJobs" resultType="com.john.campus.mapper.ClaimMapper$Job">
+        SELECT <include refid="JobColumns"/> FROM limited_claim_order
+        WHERE activity_id = #{activityId} AND status = 'PENDING'
+        ORDER BY next_attempt_at, request_id LIMIT 30
+    </select>
+    <update id="expedite">
+        UPDATE limited_claim_order SET next_attempt_at = CURRENT_TIMESTAMP(3)
+        WHERE activity_id = #{activityId} AND status = 'PENDING' AND next_attempt_at &gt; CURRENT_TIMESTAMP(3)
+    </update>
+</mapper>

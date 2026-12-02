@@ -1838,3 +1838,19 @@ Redis 未装配或读取异常时，日/周/月返回空列表，不用历史总
 `POST /resources` 新增可选字段 `visibility`、`teamId`、`fileName`。默认 `PUBLIC`。使用 `TEAM` 时必须同时指定团队 ID，使用 `PRIVATE` 或 `PUBLIC` 时不传团队 ID。空间资料保存时返回 `statusName=AVAILABLE`。编辑资料保持原可见性，可以替换文件和提供新的下载名。
 
 预览和下载复用已有的 `/resources/{id}/preview`、`/resources/{id}/download-records` 和 `/download-records/{id}/file`，每次检查当前文件版本与访问权限。公开详情 `GET /resources/{id}` 仅服务于公开范围。 [权限与迁移](../campushub/RESOURCE_SPACES.md)
+
+## 限量领取
+
+全部接口要求 Bearer Token。管理员接口还核对当前数据库角色和启用状态。活动时间采用 UTC 毫秒时间戳。
+
+| 路径（相对 `/api/v1`） | 行为 |
+| --- | --- |
+| `GET /claims/activities` | 可选 `beforeId`，按 ID 倒序每页 20 项。包含活动、当前用户的领取状态、`serverTime` 和下一页游标。 |
+| `POST /claims/activities/{id}/claims` | 依据 JWT 身份领取。HTTP 202 表示已持久受理，`status=PENDING`。已成功领取返回原编号和 `status=CLAIMED`。 |
+| `GET /claims/activities/{id}/claim` | 当前用户的回执，尚未受理返回空。响应数据包含 `requestId`、`status`、`requestedAt`。 |
+| `GET /admin/claims/activities` | 活动与 `total`、`reserved`、`claimed` 聚合值，游标同前台。 |
+| `POST /admin/claims/activities` | 发布。必填 `title`、`description`、`total`（1～1000）、`startsAt` 和 `endsAt`。 |
+| `GET /admin/claims/activities/{id}/jobs` | 最多 30 条待处理任务，含编号、投递次数、下次重试与稳定失败码。 |
+| `POST /admin/claims/activities/{id}/retry` | 将等待中的持久化任务提前为可投递状态，返回更新条数。 |
+
+HTTP 409 的业务码 `40920` 表示活动时段未开放，`40921` 表示当前名额用完。HTTP 429 表示账号限流。HTTP 503 的 `50302` 表示结果暂未确认，重新进入页面或调用回执查询可确认是否持久受理。名额按 `total - reserved` 展示，处理中按 `reserved - claimed` 展示。 [一致性与回退](../campushub/LIMITED_CLAIMS.md)

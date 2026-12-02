@@ -74,6 +74,10 @@ mybatis:
     map-underscore-to-camel-case: true
 
 app:
+  limited-claims:
+    enabled: ${APP_LIMITED_CLAIMS_ENABLED:false}
+    relay-delay-ms: ${APP_LIMITED_CLAIMS_RELAY_DELAY_MS:1000}
+    sweep-delay-ms: ${APP_LIMITED_CLAIMS_SWEEP_DELAY_MS:2000}
   full-text:
     enabled: ${APP_FULL_TEXT_ENABLED:false}
     tika-url: ${APP_TIKA_URL:http://localhost:9998}
